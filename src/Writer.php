@@ -344,28 +344,16 @@ final class Writer
         $state = &$job['state'];
         $article = $state['article'];
         $options = $state['options'];
+        $external = $options['external'] ? ($state['external'] ?? []) : [];
+        $allowlist = $this->sources->refresh($options['internal'] ? $state['internal'] : [], $external);
         if (!$job['post_id']) {
-            $allowlist = $this->sources->refresh($state['internal'], $state['external'] ?? []);
-            $render = $this->article->render($article, $options, $allowlist, $job['request_id']);
+            $render = $this->article->render($article, $options, $allowlist, $job['request_id'], $external);
             $post_id = $this->drafts->create($job, $article, $render['content']);
             if (is_wp_error($post_id)) {
                 $state['paused'] = $post_id->get_error_message();
                 return;
             }
             $job['post_id'] = $post_id;
-            if ($options['internal'] && !$render['internal_count']) {
-                $this->warn($job, __('No suitable published internal link was used in the article.', 'cort-ai-studio'));
-            }
-            if ($options['external'] && !empty($state['external']) && !$render['external_count']) {
-                $this->warn($job, __('The article did not use any of the verified web citations.', 'cort-ai-studio'));
-            }
-            if ($render['words'] < $options['words'][0] * 0.75 || $render['words'] > $options['words'][1] * 1.25) {
-                $this->warn($job, sprintf(
-                    /* translators: %s: number of generated words. */
-                    __('The draft has about %s words and may need an editorial length adjustment.', 'cort-ai-studio'),
-                    number_format_i18n($render['words'])
-                ));
-            }
             $this->checkpoint($job, '');
         }
         foreach ($this->drafts->classify($job['post_id'], $article, $options, $job['request_id']) as $warning) {
@@ -374,7 +362,8 @@ final class Writer
 
         $state['categories'] = $article['categories'];
         $state['tags'] = $article['tags'];
-        $state['seo'] = ['title' => $article['seo_title'], 'description' => $article['meta_description']];
+        $state['allowed_links'] = $allowlist;
+        $state['has_research_sources'] = (bool) $external;
         $state['images'] = $article['images'];
         $state['attachments'] = [];
         $state['phase'] = $state['images'] ? 'image' : 'finish';
@@ -478,13 +467,58 @@ final class Writer
 
     private function finish(array &$job): void
     {
-        foreach ($this->drafts->apply_images($job['post_id'], $job['request_id'], $job['state']['attachments'] ?? []) as $warning) {
+        $attachments = $job['state']['attachments'] ?? [];
+        foreach ($this->drafts->apply_images($job['post_id'], $job['request_id'], $attachments) as $warning) {
             $this->warn($job, $warning);
         }
+        $this->inspect_draft($job, $attachments);
         if ($job['usage']['usage_incomplete']) {
             $this->warn($job, __('Some API usage could not be measured. Check the OpenAI dashboard for the billed amount.', 'cort-ai-studio'));
         }
         $this->close($job, $job['state']['warnings'] ? 'partial' : 'complete');
+    }
+
+    private function inspect_draft(array &$job, array $attachments): void
+    {
+        $state = &$job['state'];
+        $options = $state['options'];
+        $id = $job['post_id'];
+        $content = (string) get_post_field('post_content', $id, 'raw');
+
+        if (isset($state['allowed_links'])) {
+            $links = Sources::linked_counts($content, $state['allowed_links']);
+            if ($options['internal'] && !$links['internal_count']) {
+                $this->warn($job, __('No suitable published internal link was used in the article.', 'cort-ai-studio'));
+            }
+            if ($state['has_research_sources'] && !$links['external_count']) {
+                $this->warn($job, __('No verified web citation was found in the saved draft.', 'cort-ai-studio'));
+            }
+        }
+
+        $keyword = $options['keyword'];
+        $usage = ArticleSeo::keyword_usage($content, $keyword);
+        if ($usage['words'] < $options['words'][0] * 0.75 || $usage['words'] > $options['words'][1] * 1.25) {
+            $this->warn($job, sprintf(
+                /* translators: %s: number of saved words. */
+                __('The draft has about %s words and may need an editorial length adjustment.', 'cort-ai-studio'),
+                number_format_i18n($usage['words'])
+            ));
+        }
+        if ($keyword !== '') {
+            $state['keyword_usage'] = $usage;
+            if (!ArticleSeo::has_keyword_heading($content, $keyword)) {
+                $this->warn($job, __('Review the subheadings. No H2 in the saved draft contains the full focus keyword.', 'cort-ai-studio'));
+            }
+            if ($attachments && !$this->drafts->has_keyword_image($id, $content, $attachments, $keyword)) {
+                $this->warn($job, __('Review the image alt text. The full focus keyword was not found in the saved alt text for a generated image in the draft.', 'cort-ai-studio'));
+            }
+        }
+        if ($options['seo']) {
+            $state['seo'] = $this->drafts->stored_seo($id);
+            if (Drafts::rank_math_active() && !ArticleSeo::has_power_word($state['seo']['title'], $options['language'])) {
+                $this->warn($job, __('Review the saved Rank Math SEO title for a power word in the article language.', 'cort-ai-studio'));
+            }
+        }
     }
 
     private function commit(array $job): array|WP_Error
@@ -573,7 +607,7 @@ final class Writer
     private function close(array &$job, string $status): void
     {
         $job['status'] = $status;
-        $job['state'] = array_intersect_key($job['state'], array_flip(['warnings', 'seo', 'categories', 'tags', 'attachments']));
+        $job['state'] = array_intersect_key($job['state'], array_flip(['warnings', 'seo', 'categories', 'tags', 'attachments', 'keyword_usage']));
     }
 
     private function view(array $job): array
@@ -610,6 +644,7 @@ final class Writer
             'post' => !$active && $job['post_id'] ? $this->drafts->result($job['post_id']) : null,
             'warnings' => $state['warnings'] ?? [],
             'usage' => $job['usage'],
+            'keyword_usage' => $state['keyword_usage'] ?? null,
             'seo' => $state['seo'] ?? null,
             'categories' => $state['categories'] ?? [],
             'tags' => $state['tags'] ?? [],

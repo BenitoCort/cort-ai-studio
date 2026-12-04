@@ -86,6 +86,7 @@ final class Admin
                 'tag_suggestions' => __('Suggested tags', 'cort-ai-studio'),
                 'seo_title' => __('SEO title', 'cort-ai-studio'),
                 'seo_description' => __('Meta description', 'cort-ai-studio'),
+                'keyword_density' => __('Focus keyword density in draft body', 'cort-ai-studio'),
                 'testing' => __('Testing the saved API key…', 'cort-ai-studio'),
                 'skip_images' => __('Skip remaining images', 'cort-ai-studio'),
                 'cancel' => __('Cancel generation', 'cort-ai-studio'),

@@ -11,6 +11,21 @@ final class Drafts
     private const ORIGIN = '_cort_ai_studio_job';
     private const SEO_TITLE = '_cort_ai_studio_seo_title';
     private const SEO_DESCRIPTION = '_cort_ai_studio_seo_description';
+    private const RANK_TITLE = 'rank_math_title';
+    private const RANK_DESCRIPTION = 'rank_math_description';
+    private const RANK_KEYWORD = 'rank_math_focus_keyword';
+    private const YOAST_TITLE = '_yoast_wpseo_title';
+    private const YOAST_DESCRIPTION = '_yoast_wpseo_metadesc';
+
+    public static function rank_math_active(): bool
+    {
+        return defined('RANK_MATH_VERSION') || class_exists('RankMath\Helper');
+    }
+
+    private static function yoast_active(): bool
+    {
+        return defined('WPSEO_VERSION') || class_exists('WPSEO_Meta');
+    }
 
     public function category_context(int $explicit): array
     {
@@ -45,6 +60,11 @@ final class Drafts
         }
 
         $author = get_userdata($job['user_id']) ? $job['user_id'] : get_current_user_id();
+        $meta = [self::ORIGIN => $job['request_id']];
+        $options = $job['state']['options'] ?? [];
+        if (!empty($options['seo'])) {
+            $meta += $this->seo_metadata($article, $options);
+        }
         $post_id = wp_insert_post(wp_slash([
             'post_type' => 'post',
             'post_status' => 'draft',
@@ -53,7 +73,7 @@ final class Drafts
             'post_name' => $article['slug'],
             'post_content' => $content,
             'guid' => $guid,
-            'meta_input' => [self::ORIGIN => $job['request_id']],
+            'meta_input' => $meta,
         ]), true);
 
         return is_wp_error($post_id) || !$post_id ? $this->save_error() : (int) $post_id;
@@ -107,18 +127,19 @@ final class Drafts
         }
 
         if ($options['seo']) {
-            $this->add_meta($id, self::SEO_TITLE, $article['seo_title']);
-            $this->add_meta($id, self::SEO_DESCRIPTION, $article['meta_description']);
-            if (defined('WPSEO_VERSION') || class_exists('WPSEO_Meta')) {
-                $this->add_meta($id, '_yoast_wpseo_title', $article['seo_title']);
-                $this->add_meta($id, '_yoast_wpseo_metadesc', $article['meta_description']);
-            }
-            if (defined('RANK_MATH_VERSION') || class_exists('RankMath\Helper')) {
-                $this->add_meta($id, 'rank_math_title', $article['seo_title']);
-                $this->add_meta($id, 'rank_math_description', $article['meta_description']);
-            }
+            $metadata = $this->seo_metadata($article, $options);
+            // Recover incomplete or older saves. The built-in fields are written last on insert.
+            // Once they exist, leave editor changes (including cleared plugin fields) intact.
             if (!metadata_exists('post', $id, self::SEO_TITLE) || !metadata_exists('post', $id, self::SEO_DESCRIPTION)) {
-                $warnings[] = __('WordPress could not store all of the generated SEO metadata.', 'cort-ai-studio');
+                foreach ($metadata as $key => $value) {
+                    add_post_meta($id, $key, wp_slash($value), true);
+                }
+            }
+            foreach ($metadata as $key => $value) {
+                if (get_post_meta($id, $key, true) !== $value) {
+                    $warnings[] = __('Review the stored SEO metadata in the editor. It differs from the generated values.', 'cort-ai-studio');
+                    break;
+                }
             }
         }
 
@@ -178,6 +199,42 @@ final class Drafts
         return array_values(array_unique($warnings));
     }
 
+    public function has_keyword_image(int $id, string $content, array $attachments, string $keyword): bool
+    {
+        $content_images = array_diff_key($attachments, ['featured' => true]);
+        if (!$content_images) {
+            $featured = $attachments['featured'] ?? 0;
+            return $featured && (int) get_post_thumbnail_id($id) === $featured &&
+                ArticleSeo::has_phrase((string) get_post_meta($featured, '_wp_attachment_image_alt', true), $keyword);
+        }
+        foreach (parse_blocks($content) as $block) {
+            $image_id = $block['attrs']['id'] ?? 0;
+            if ($block['blockName'] !== 'core/image' || !in_array($image_id, $content_images, true)) {
+                continue;
+            }
+            $html = new \WP_HTML_Tag_Processor($block['innerHTML']);
+            if ($html->next_tag('IMG') &&
+                ArticleSeo::has_phrase((string) $html->get_attribute('alt'), $keyword) &&
+                ArticleSeo::has_phrase((string) get_post_meta($image_id, '_wp_attachment_image_alt', true), $keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function stored_seo(int $id): array
+    {
+        [$title, $description] = match (true) {
+            self::rank_math_active() => [self::RANK_TITLE, self::RANK_DESCRIPTION],
+            self::yoast_active() => [self::YOAST_TITLE, self::YOAST_DESCRIPTION],
+            default => [self::SEO_TITLE, self::SEO_DESCRIPTION],
+        };
+        return [
+            'title' => (string) get_post_meta($id, $title, true),
+            'description' => (string) get_post_meta($id, $description, true),
+        ];
+    }
+
     public function result(int $id): ?array
     {
         $post = get_post($id);
@@ -203,8 +260,7 @@ final class Drafts
     public function add_seo_box(WP_Post $post): void
     {
         if (!get_post_meta($post->ID, self::ORIGIN, true) || !metadata_exists('post', $post->ID, self::SEO_TITLE) ||
-            defined('WPSEO_VERSION') || class_exists('WPSEO_Meta') ||
-            defined('RANK_MATH_VERSION') || class_exists('RankMath\Helper')) {
+            self::yoast_active() || self::rank_math_active()) {
             return;
         }
         add_meta_box('cort-ai-studio-seo', __('Cort AI Studio SEO metadata', 'cort-ai-studio'), [$this, 'render_seo_box'], 'post');
@@ -236,7 +292,7 @@ final class Drafts
             !is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'cort_ai_studio_edit_seo_' . $post->ID)) {
             return;
         }
-        foreach ([self::SEO_TITLE => 50, self::SEO_DESCRIPTION => 150] as $key => $limit) {
+        foreach ([self::SEO_TITLE => ArticleSeo::TITLE_LIMIT, self::SEO_DESCRIPTION => 150] as $key => $limit) {
             $field = substr($key, 1);
             if (isset($_POST[$field])) {
                 $value = Text::plain(wp_unslash($_POST[$field]), $limit);
@@ -259,11 +315,21 @@ final class Drafts
         ], $html);
     }
 
-    private function add_meta(int $id, string $key, string $value): void
+    private function seo_metadata(array $article, array $options): array
     {
-        if ($value !== '') {
-            add_post_meta($id, $key, wp_slash($value), true);
+        $meta = [];
+        if (self::yoast_active()) {
+            $meta[self::YOAST_TITLE] = $article['seo_title'];
+            $meta[self::YOAST_DESCRIPTION] = $article['meta_description'];
         }
+        if (self::rank_math_active()) {
+            $meta[self::RANK_TITLE] = ArticleSeo::rank_math_title($article, $options);
+            $meta[self::RANK_DESCRIPTION] = $article['meta_description'];
+            $meta[self::RANK_KEYWORD] = $options['keyword'];
+        }
+        $meta[self::SEO_TITLE] = $article['seo_title'];
+        $meta[self::SEO_DESCRIPTION] = $article['meta_description'];
+        return array_filter($meta, static fn(string $value): bool => $value !== '');
     }
 
     private function save_error(): WP_Error

@@ -158,6 +158,24 @@ final class Sources
         return $selected;
     }
 
+    public static function linked_counts(string $content, array $allowlist): array
+    {
+        $counts = ['internal_count' => 0, 'external_count' => 0];
+        if (!$allowlist) {
+            return $counts;
+        }
+        $source_ids = array_flip($allowlist);
+        $html = new \WP_HTML_Tag_Processor($content);
+        while ($html->next_tag('A')) {
+            $href = $html->get_attribute('href');
+            if (is_string($href) && isset($source_ids[$href])) {
+                $key = str_starts_with($source_ids[$href], 'E') ? 'external_count' : 'internal_count';
+                ++$counts[$key];
+            }
+        }
+        return $counts;
+    }
+
     private function public_permalink(int $id): string
     {
         $post = get_post($id);

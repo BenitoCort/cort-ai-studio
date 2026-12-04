@@ -233,6 +233,12 @@
             const editorial = [];
             if (job.seo?.title) editorial.push([labels.seo_title, job.seo.title]);
             if (job.seo?.description) editorial.push([labels.seo_description, job.seo.description]);
+            if (job.keyword_usage) {
+                const density = new Intl.NumberFormat(undefined, {style: 'percent', maximumFractionDigits: 2});
+                const {matches, words} = job.keyword_usage;
+                editorial.push([labels.keyword_density, density.format(job.keyword_usage.density / 100)
+                    + ' (' + number.format(matches) + ' / ' + number.format(words) + ')']);
+            }
             if (job.categories.length) editorial.push([labels.category_suggestions, job.categories.join(', ')]);
             if (job.tags.length) editorial.push([labels.tag_suggestions, job.tags.join(', ')]);
             if (editorial.length) addDetails(editorial);
