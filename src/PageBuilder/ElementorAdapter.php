@@ -269,7 +269,8 @@ final class ElementorAdapter implements Adapter
             if ($template === 'auto') $template = 'default';
             if (!in_array($template, ['default', 'elementor_header_footer', 'elementor_canvas'], true)) return self::error('template', __('The new page layout is unsupported.', 'cort-ai-studio'));
             $document = $this->document($id);
-            if (!$document || !$document->save(['settings' => ['template' => $template, 'hide_title' => $template === 'elementor_canvas' ? 'yes' : '']])) return self::error('template', __('Elementor could not save the new page layout.', 'cort-ai-studio'));
+            $hide_title = !empty($row['state']['create_plan']) || $template === 'elementor_canvas';
+            if (!$document || !$document->save(['settings' => ['template' => $template, 'hide_title' => $hide_title ? 'yes' : '']])) return self::error('template', __('Elementor could not save the new page layout.', 'cort-ai-studio'));
             if ((string) get_post_meta($id, '_wp_page_template', true) !== $template) return self::error('template', __('The page layout did not persist. The proposal was not accepted.', 'cort-ai-studio'));
         }
         return $id;

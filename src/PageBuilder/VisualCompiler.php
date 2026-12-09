@@ -15,11 +15,15 @@ final class VisualCompiler
     private array $patterns = [];
     private array $anchors = [];
     private bool $primary_heading = false;
+    private bool $create_plan;
+    private array $effects;
 
     public function __construct(private array $direction, array $media, private array $kit, private array $options, private string $layout)
     {
         $this->caps = new ElementorCapabilities();
         $this->media = new MediaSelection($media, !empty($options['allow_image_reuse']));
+        $this->create_plan = !empty($direction['create_plan']);
+        $this->effects = $this->create_plan ? $this->caps->composition($layout) : [];
     }
 
     public function section(array $section, int $index): array|WP_Error
@@ -28,21 +32,35 @@ final class VisualCompiler
             $planned = $this->direction['sections'][$index] ?? [];
             $pattern = $section['pattern'] ?? $planned['pattern'] ?? 'content';
             $tone = $section['tone'] ?? $planned['tone'] ?? 'light';
-            if (!in_array($pattern, DesignDirection::PATTERNS, true) || !in_array($tone, ['light', 'dark', 'accent'], true)) return $this->error();
+            $geometry = $this->create_plan ? $section['layout'] : [];
+            $grid = $this->create_plan && in_array($pattern, CreatePagePlan::GRIDS, true);
+            $split = $this->create_plan && in_array($pattern, [...CreatePagePlan::SPLITS, 'cta_band'], true);
+            if (!in_array($pattern, $this->create_plan ? CreatePagePlan::PATTERNS : DesignDirection::PATTERNS, true)
+                || !in_array($tone, $this->create_plan ? ['light', 'surface', 'dark', 'accent'] : ['light', 'dark', 'accent'], true)) return $this->error();
             $columns = $section['columns'] ?? [];
-            if (!is_array($columns) || !array_is_list($columns) || count($columns) < 1 || count($columns) > 4) return $this->error();
+            if (!is_array($columns) || !array_is_list($columns) || count($columns) < 1 || count($columns) > ($grid ? 8 : 4)) return $this->error();
+            if ($this->create_plan && in_array($pattern, CreatePagePlan::SPLITS, true) && count($columns) === 2 && !$this->caps->status('image')['authoring']) {
+                array_pop($columns);
+                $this->warnings[] = __('A split composition keeps its editable copy because the native Image widget is unavailable.', 'cort-ai-studio');
+            }
             $this->patterns[] = $pattern;
             $palette = $this->direction['palette'];
-            $bg = match ($tone) { 'dark' => $palette['dark'], 'accent' => $palette['accent'], default => $palette['background'] };
+            $bg = match ($tone) { 'surface' => $palette['surface'], 'dark' => $palette['dark'], 'accent' => $palette['accent'], default => $palette['background'] };
             $fg = match ($tone) { 'dark' => $palette['on_dark'], 'accent' => $palette['accent_ink'], default => $palette['ink'] };
             $title = Blueprint::plain($section['title'] ?? '', 180);
             $intro = Blueprint::plain($section['intro'] ?? '', 1500);
             $hero = $index === 0 && $this->options['operation'] === 'create';
             $label = Blueprint::plain($section['label'] ?? $planned['name'] ?? '', 100) ?: 'Content section';
-            if ($title === '' && in_array($pattern, ['features', 'cards', 'gallery', 'highlight', 'cta', 'centered', 'background', 'overlay'], true)) $title = $label;
+            if (!$this->create_plan && $title === '' && in_array($pattern, ['features', 'cards', 'gallery', 'highlight', 'cta', 'centered', 'background', 'overlay'], true)) $title = $label;
             $rootType = $this->layout === 'flexbox' ? 'container' : 'section';
             $root = ['_title' => $label];
-            $this->put($root, $rootType, 'css_classes', 'cort-ai-designed cort-ai-pattern-' . $pattern, true);
+            $classes = 'cort-ai-designed cort-ai-pattern-' . $pattern;
+            if ($this->create_plan && ($section['background_style'] === 'gradient' || ($hero && $pattern === 'hero_cover'))) {
+                // Elementor's native lazy loader also hides CSS gradients until intersection.
+                $classes .= ' e-no-lazyload';
+            }
+            $this->put($root, $rootType, 'css_classes', $classes, true);
+            if ($this->create_plan) $this->put($root, $rootType, 'html_tag', 'section');
             $anchor = $section['anchor'] ?? '';
             if ($anchor !== '') {
                 if (!is_string($anchor) || !preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,59}$/D', $anchor) || isset($this->anchors[$anchor])) return $this->error();
@@ -50,122 +68,161 @@ final class VisualCompiler
                 $this->put($root, $rootType, '_element_id', $anchor, true);
             }
             $spacing = $this->direction['spacing'];
+            if ($pattern === 'hero_cover') {
+                $bg = $palette['dark'];
+                $fg = $palette['on_dark'];
+            }
             $this->background($root, $rootType, $bg);
-            $pad = $spacing['section'];
+            $pad = match ($geometry['spacing'] ?? '') {
+                'compact' => (int) round($spacing['section'] * .67),
+                'spacious' => min(144, $spacing['section'] + 20),
+                default => $spacing['section'],
+            };
             $this->responsive($root, $rootType, 'padding', [self::edges($pad, 28), self::edges((int) round($pad * .75), 24), self::edges((int) round($pad * .55), 20)], true);
             $this->responsive($root, $rootType, 'margin', [self::edges(0), self::edges(0), self::edges(0)]);
             $ref = is_string($section['media_ref'] ?? null) ? $section['media_ref'] : '';
-            if (in_array($pattern, ['background', 'overlay'], true) || $ref !== '') {
-                $image = $this->media->choose($ref, $section['image_subject'] ?? $planned['image_subject'] ?? $label, $hero ? 'hero' : 'background');
-                unset($image['placeholder']);
-                $this->put($root, $rootType, 'background_image', $image, true);
-                $this->put($root, $rootType, 'background_position', 'center center');
-                $this->put($root, $rootType, 'background_size', 'cover');
-                $this->put($root, $rootType, 'background_repeat', 'no-repeat');
-                $this->put($root, $rootType, 'background_overlay_background', 'classic', true);
-                $this->put($root, $rootType, 'background_overlay_color', '#101916', true);
-                $this->put($root, $rootType, 'background_overlay_opacity', self::slider(.72), true);
-                $fg = '#FFFFFF';
-                $bg = '#101916';
-                $this->warnings[] = __('Text over photography uses a dark overlay. Verify contrast against the actual photo in the preview.', 'cort-ai-studio');
-            } elseif ($pattern === 'highlight') {
+            if ($pattern === 'hero_cover' || (!$this->create_plan && (in_array($pattern, ['background', 'overlay'], true) || $ref !== ''))) {
+                $image = !$this->create_plan || $this->effects['photo_overlay']
+                    ? $this->media->choose($ref, $section['image_subject'] ?? $planned['image_subject'] ?? $label, $hero ? 'hero' : 'background', !$this->create_plan)
+                    : null;
+                if ($image && (!$this->create_plan || !$image['placeholder'])) {
+                    unset($image['placeholder']);
+                    $this->photo_background($root, $rootType, $image);
+                    $fg = '#FFFFFF';
+                    $bg = '#101916';
+                } else {
+                    $this->warnings[] = sprintf(__('“%s” uses a solid background. Its photo or overlay controls were unavailable.', 'cort-ai-studio'), $label);
+                }
+            } elseif ($this->create_plan && $section['background_style'] === 'gradient') {
+                if ($this->effects['gradient']) $this->gradient($root, $rootType, $bg, $fg, $palette);
+                else $this->warnings[] = sprintf(__('“%s” uses a solid background because gradient controls are unavailable.', 'cort-ai-studio'), $label);
+            } elseif (!$this->create_plan && $pattern === 'highlight') {
                 $this->put($root, $rootType, 'background_background', 'gradient', true);
                 $this->put($root, $rootType, 'background_color', $bg, true);
                 $this->put($root, $rootType, 'background_color_b', $tone === 'light' ? $palette['surface'] : $bg, true);
                 $this->put($root, $rootType, 'background_gradient_angle', self::slider(135, 'deg'));
             }
+            if ($this->create_plan && DesignDirection::contrast($fg, $bg) < 4.5) $fg = $this->readable($bg);
             $header = [];
             $align = in_array($section['heading_align'] ?? '', ['left', 'center', 'right'], true) ? $section['heading_align'] : (in_array($pattern, ['centered', 'background', 'overlay', 'cta'], true) ? 'center' : 'left');
             $eyebrow = Blueprint::plain($section['eyebrow'] ?? '', 140);
-            if ($eyebrow !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $eyebrow, 'role' => 'eyebrow', 'heading_tag' => 'h3', 'align' => $align], $fg, $bg, $hero, $index);
-            if ($title !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $title, 'role' => $hero ? 'display' : 'title', 'heading_tag' => $hero ? 'h1' : 'h2', 'align' => $align], $fg, $bg, $hero, $index);
-            if ($intro !== '') $header[] = $this->widget(['type' => 'text-editor', 'text' => $intro, 'role' => 'body', 'align' => $align], $fg, $bg, false, $index);
-            foreach ($header as $item) if (is_wp_error($item)) return $item;
+            $alignment = ['align' => $align, 'mobile_align' => $geometry['mobile_align'] ?? $align];
+            if ($eyebrow !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $eyebrow, 'role' => 'eyebrow', 'heading_tag' => 'h3'] + $alignment, $fg, $bg, $hero, $index);
+            if ($title !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $title, 'role' => $hero ? 'display' : 'title', 'heading_tag' => $hero ? 'h1' : 'h2'] + $alignment, $fg, $bg, $hero, $index);
+            if ($intro !== '') $header[] = $this->widget(['type' => 'text-editor', 'text' => $intro, 'role' => 'body'] + $alignment, $fg, $bg, false, $index);
+            $footer = [];
+            foreach ($section['footer'] ?? [] as $action) {
+                $footer[] = $this->widget($action + ['align' => $align, 'mobile_align' => $geometry['mobile_align']], $fg, $bg, $hero, $index);
+            }
+            foreach (array_merge($header, $footer) as $item) if (is_wp_error($item)) return $item;
+            $per_row = $grid ? min(count($columns), $geometry['grid_columns']) : count($columns);
+            $stack_tablet = $split && ($pattern === 'cta_band' || $geometry['tablet'] === 'stack');
+            $reverse = $split && $pattern !== 'cta_band' && $geometry['media_side'] === 'left';
+            $geometry += ['per_row' => $per_row, 'stack_tablet' => $stack_tablet];
             if ($this->layout === 'flexbox') {
                 $this->put($root, 'container', 'content_width', 'boxed', true);
                 $this->put($root, 'container', 'boxed_width', self::slider($spacing['content_width']), true);
                 $this->put($root, 'container', 'container_type', 'flex');
                 $this->put($root, 'container', 'flex_direction', 'column', true);
-                $this->responsive($root, 'container', 'flex_gap', [self::gap(36), self::gap(28), self::gap(24)], true);
+                $root_gap = $this->create_plan ? max(22, $spacing['gap']) : 36;
+                $this->responsive($root, 'container', 'flex_gap', [self::gap($root_gap), self::gap(min($root_gap, 28)), self::gap(min($root_gap, 24))], true);
                 $body = ['_title' => $label . ' · composition'];
                 $this->put($body, 'container', 'content_width', 'full', true);
                 $this->put($body, 'container', 'width', self::slider(100, '%'), true);
-                $this->put($body, 'container', 'flex_direction', 'row', true);
+                if ($this->create_plan) {
+                    $row = $reverse ? 'row-reverse' : 'row';
+                    $this->responsive($body, 'container', 'flex_direction', [$row, $stack_tablet ? 'column' : $row, 'column'], true);
+                } else $this->put($body, 'container', 'flex_direction', 'row', true);
                 $this->put($body, 'container', 'flex_wrap', 'wrap', true);
-                $this->put($body, 'container', 'flex_align_items', in_array($pattern, ['split', 'asymmetric', 'content'], true) ? 'center' : 'stretch');
-                $this->put($body, 'container', 'flex_justify_content', 'center');
+                $this->put($body, 'container', 'flex_align_items', $split || in_array($pattern, ['split', 'asymmetric', 'content'], true) ? 'center' : 'stretch');
+                $align_left = $this->create_plan && ($grid || ($align === 'left' && $pattern !== 'hero_centered'));
+                $this->put($body, 'container', 'flex_justify_content', $align_left ? 'flex-start' : 'center');
                 $this->responsive($body, 'container', 'flex_gap', [self::gap($spacing['gap']), self::gap(24), self::gap(20)], true);
-                $compiledColumns = $this->columns($columns, $pattern, $fg, $bg, $hero && !$this->primary_heading, $index);
+                $compiledColumns = $this->columns($columns, $pattern, $fg, $bg, $hero && !$this->primary_heading, $index, $geometry);
                 if (is_wp_error($compiledColumns)) return $compiledColumns;
                 $children = [];
-                if ($header) {
-                    $settings = ['_title' => $label . ' · heading'];
-                    $this->put($settings, 'container', 'content_width', 'full');
-                    $this->put($settings, 'container', 'width', self::slider(100, '%'));
-                    $this->put($settings, 'container', 'flex_direction', 'column');
-                    $this->put($settings, 'container', 'flex_gap', self::gap(14));
-                    $this->put($settings, 'container', 'flex_align_items', $align === 'center' ? 'center' : 'flex-start');
-                    $children[] = $this->node('container', $settings, $header, true);
-                }
+                if ($header) $children[] = $this->group($label . ' · heading', $header, $align, $alignment['mobile_align']);
                 $children[] = $this->node('container', $body, $compiledColumns, true);
+                if ($footer) $children[] = $this->group($label . ' · action', $footer, $align, $alignment['mobile_align']);
                 return $this->node('container', $root, $children);
             }
             // Classic sections retain the documented section -> column -> inner section hierarchy.
             $this->put($root, 'section', 'layout', 'boxed');
             $this->put($root, 'section', 'content_width', self::slider($spacing['content_width']));
             $this->put($root, 'section', 'gap', 'no');
-            $compiledColumns = $this->columns($columns, $pattern, $fg, $bg, $hero && !$this->primary_heading, $index);
+            $compiledColumns = $this->columns($columns, $pattern, $fg, $bg, $hero && !$this->primary_heading, $index, $geometry);
             if (is_wp_error($compiledColumns)) return $compiledColumns;
             $innerSettings = [];
             $this->put($innerSettings, 'section', 'layout', 'full_width');
             $this->put($innerSettings, 'section', 'gap', 'no');
-            $inner = $this->node('section', $innerSettings, $compiledColumns, true);
+            if ($reverse && count($compiledColumns) === 2 && $this->caps->control('section', 'reverse_order_mobile')) {
+                $compiledColumns = array_reverse($compiledColumns);
+                $this->put($innerSettings, 'section', 'reverse_order_mobile', 'reverse-mobile');
+                if ($stack_tablet) $this->put($innerSettings, 'section', 'reverse_order_tablet', 'reverse-tablet');
+            }
+            $rows = [];
+            foreach (array_chunk($compiledColumns, $per_row) as $row) $rows[] = $this->node('section', $innerSettings, $row, true);
             $wrapper = ['_column_size' => 100, '_inline_size' => null];
             $this->put($wrapper, 'column', 'padding', self::edges(0));
             $this->responsive($wrapper, 'column', 'space_between_widgets', [18, 16, 14]);
-            return $this->node('section', $root, [$this->node('column', $wrapper, array_merge($header, [$inner]))]);
+            return $this->node('section', $root, [$this->node('column', $wrapper, array_merge($header, $rows, $footer))]);
         } catch (\DomainException $error) {
             error_log('Cort AI Page Builder visual control: ' . $error->getMessage());
             return Support::error('visual_control', __('The installed Elementor does not expose a required layout control. This proposal was not saved.', 'cort-ai-studio'));
         }
     }
 
-    private function columns(array $columns, string $pattern, string $foreground, string $background, bool $hero, int $sectionIndex): array|WP_Error
+    private function columns(array $columns, string $pattern, string $foreground, string $background, bool $hero, int $sectionIndex, array $geometry): array|WP_Error
     {
         $count = count($columns); $out = [];
         foreach ($columns as $column) if (!is_array($column) || !is_array($column['widgets'] ?? null) || !array_is_list($column['widgets']) || !$column['widgets'] || count($column['widgets']) > 12) return $this->error();
         $weights = array_map(static fn(array $c): float => is_int($c['width'] ?? null) && $c['width'] >= 20 && $c['width'] <= 80 ? (float) $c['width'] : 100 / $count, $columns);
         if ($pattern === 'asymmetric' && $count === 2 && empty($columns[0]['width']) && empty($columns[1]['width'])) $weights = [58, 42];
-        $weightTotal = array_sum($weights);
+        $per_row = $geometry['per_row'];
+        $grid = $this->create_plan && in_array($pattern, CreatePagePlan::GRIDS, true);
+        $split = $this->create_plan && in_array($pattern, CreatePagePlan::SPLITS, true);
+        if ($split && $count === 2) {
+            $weights = match ($geometry['split_ratio']) {
+                'media_wide' => [42, 58],
+                'text_wide' => [62, 38],
+                default => [50, 50],
+            };
+        }
+        if ($pattern === 'cta_band' && $count === 2) $weights = [68, 32];
+        $weightTotal = $grid ? $weights[0] * $per_row : array_sum($weights);
         foreach ($columns as $i => $column) {
-            if (!is_array($column) || !is_array($column['widgets'] ?? null) || !$column['widgets'] || count($column['widgets']) > 12) return $this->error();
             $scope = $this->layout === 'flexbox' ? 'container' : 'column';
             $settings = ['_title' => 'Composition ' . ($i + 1)];
             $surface = $column['surface'] ?? (in_array($pattern, ['cards', 'features'], true) ? 'card' : 'none');
-            if (!in_array($surface, ['none', 'card', 'image-overlay'], true)) return $this->error();
-            $bg = $surface === 'card' ? $this->direction['palette']['surface'] : $background;
-            $fg = DesignDirection::contrast($foreground, $bg) >= 4.5 ? $foreground : DesignDirection::readable($bg);
+            if (!in_array($surface, $this->create_plan ? ['none', 'filled', 'outlined', 'open', 'step'] : ['none', 'card', 'image-overlay'], true)) return $this->error();
+            $bg = in_array($surface, ['card', 'filled'], true) ? $this->direction['palette']['surface'] : $background;
+            $fg = DesignDirection::contrast($foreground, $bg) >= 4.5 ? $foreground : $this->readable($bg);
             if ($this->layout === 'flexbox') {
                 $this->put($settings, $scope, 'content_width', 'full', true);
                 $this->put($settings, $scope, 'flex_direction', 'column', true);
-                $this->put($settings, $scope, 'flex_justify_content', in_array($pattern, ['split', 'asymmetric'], true) ? 'center' : 'flex-start');
+                $this->put($settings, $scope, 'flex_justify_content', $split || in_array($pattern, ['split', 'asymmetric'], true) ? 'center' : 'flex-start');
                 $this->responsive($settings, $scope, 'flex_gap', [self::gap(18), self::gap(16), self::gap(14)], true);
                 $gap = $this->direction['spacing']['gap'];
                 $fraction = $weights[$i] / $weightTotal;
-                $width = $count === 1 ? self::slider(100, '%') : self::slider('calc((100% - ' . (($count - 1) * $gap) . 'px) * ' . round($fraction, 4) . ')', 'custom');
-                $tablet = $count > 2 ? self::slider('calc((100% - 24px) / 2)', 'custom') : ($count === 2 ? self::slider('calc((100% - 24px) / 2)', 'custom') : self::slider(100, '%'));
+                $width = $per_row === 1 ? self::slider(100, '%') : self::slider('calc((100% - ' . (($per_row - 1) * $gap) . 'px) * ' . round($fraction, $this->create_plan ? 6 : 4) . ')', 'custom');
+                $tablet = $count === 1 || $geometry['stack_tablet'] ? self::slider(100, '%') : self::slider('calc((100% - 24px) / 2)', 'custom');
+                if ($this->create_plan && $count === 1 && in_array($pattern, ['hero_cover', 'hero_centered', 'content', 'highlight'], true)) {
+                    $width = self::slider('min(100%, 760px)', 'custom');
+                }
                 $this->responsive($settings, $scope, 'width', [$width, $tablet, self::slider(100, '%')], true);
             } else {
-                $settings += ['_column_size' => (int) floor(100 / $count), '_inline_size' => null];
+                $settings += ['_column_size' => (int) floor(100 / $per_row), '_inline_size' => null];
                 $this->put($settings, $scope, '_inline_size', round($weights[$i] / $weightTotal * 100, 3));
-                $this->put($settings, $scope, '_inline_size_tablet', $count > 2 ? 50 : 100 / $count);
+                $this->put($settings, $scope, '_inline_size_tablet', $geometry['stack_tablet'] ? 100 : ($count > 2 ? 50 : 100 / $count));
                 $this->put($settings, $scope, '_inline_size_mobile', 100);
                 $this->responsive($settings, $scope, 'space_between_widgets', [18, 16, 14]);
                 $gutter = (int) round($this->direction['spacing']['gap'] / 2);
                 $this->responsive($settings, $scope, 'margin', [self::edges(0, $gutter), array_replace(self::edges(0, 12), ['bottom' => $count > 2 ? '24' : '0', 'isLinked' => false]), array_replace(self::edges(0), ['bottom' => '20', 'isLinked' => false])]);
                 $this->put($settings, $scope, 'content_position', in_array($pattern, ['split', 'asymmetric'], true) ? 'center' : 'top');
             }
-            if ($surface !== 'none') {
+            if ($this->create_plan) {
+                $this->item_surface($settings, $scope, $surface, $bg, $column);
+            } elseif ($surface !== 'none') {
                 $this->background($settings, $scope, $bg);
                 $this->responsive($settings, $scope, 'padding', [self::edges(30), self::edges(24), self::edges(22)], true);
                 $this->put($settings, $scope, 'border_radius', self::edges($this->direction['spacing']['radius']), true);
@@ -188,11 +245,18 @@ final class VisualCompiler
                 if ($this->direction['motion'] === 'subtle') $this->hover($settings, $scope, 'lift');
             } else $this->put($settings, $scope, 'padding', self::edges(0));
             $align = in_array($column['align'] ?? '', ['left', 'center', 'right'], true) ? $column['align'] : (in_array($pattern, ['centered', 'background', 'overlay', 'cta'], true) ? 'center' : 'left');
-            $this->put($settings, $scope, $scope === 'container' ? 'flex_align_items' : 'align', match ($align) { 'center' => 'center', 'right' => 'flex-end', default => 'flex-start' });
+            if ($this->create_plan) $align = $pattern === 'cta_band' && $i === 1 ? 'right' : $geometry['align'];
+            $mobile_align = $geometry['mobile_align'] ?? $align;
+            $this->alignment($settings, $scope, $align, $mobile_align, $geometry['stack_tablet']);
             $widgets = [];
             foreach ($column['widgets'] as $w => $input) {
                 if (!is_array($input)) return $this->error();
                 if (empty($input['align'])) $input['align'] = $align;
+                if ($this->create_plan) {
+                    $input['mobile_align'] = $mobile_align;
+                    if ($geometry['stack_tablet']) $input['tablet_align'] = $mobile_align;
+                    $input['secondary_entrance'] = $geometry['entrance'] === 'secondary' && $i < 4;
+                }
                 $inputs = $this->compatible_inputs($input);
                 if (is_wp_error($inputs)) return $inputs;
                 foreach ($inputs as $part) {
@@ -202,10 +266,98 @@ final class VisualCompiler
                     if (count($widgets) > 48) return $this->error();
                 }
             }
-            if ($this->direction['motion'] === 'subtle') $this->entrance($settings, $scope, $i * 90);
+            if (!$this->create_plan && $this->direction['motion'] === 'subtle') $this->entrance($settings, $scope, $i * 90);
             $out[] = $this->node($scope, $settings, $widgets, $scope === 'container');
         }
         return $out;
+    }
+
+    private function group(string $title, array $widgets, string $align, string $mobile_align): array
+    {
+        $settings = ['_title' => $title];
+        $this->put($settings, 'container', 'content_width', 'full');
+        $this->put($settings, 'container', 'width', self::slider(100, '%'));
+        $this->put($settings, 'container', 'flex_direction', 'column');
+        $this->put($settings, 'container', 'flex_gap', self::gap(14));
+        if ($this->create_plan) $this->alignment($settings, 'container', $align, $mobile_align);
+        else $this->put($settings, 'container', 'flex_align_items', $align === 'center' ? 'center' : 'flex-start');
+        return $this->node('container', $settings, $widgets, true);
+    }
+
+    private function alignment(array &$settings, string $type, string $align, string $mobile, bool $stack_tablet = false): void
+    {
+        $key = $type === 'container' ? 'flex_align_items' : 'align';
+        $value = static fn(string $align): string => match ($align) { 'center' => 'center', 'right' => 'flex-end', default => 'flex-start' };
+        if ($this->create_plan) $this->responsive($settings, $type, $key, [$value($align), $value($stack_tablet ? $mobile : $align), $value($mobile)]);
+        else $this->put($settings, $type, $key, $value($align));
+    }
+
+    private function item_surface(array &$settings, string $type, string $surface, string $bg, array $column): void
+    {
+        if ($surface === 'none' || $surface === 'open') {
+            $this->put($settings, $type, 'padding', self::edges(0));
+            return;
+        }
+        $palette = $this->direction['palette'];
+        $this->responsive($settings, $type, 'padding', $surface === 'step'
+            ? [self::edges(18, 0), self::edges(16, 0), self::edges(14, 0)]
+            : [self::edges(28), self::edges(22), self::edges(20)]);
+        $this->put($settings, $type, 'border_border', 'solid');
+        $this->put($settings, $type, 'border_width', $surface === 'step'
+            ? array_replace(self::edges(0), ['top' => '2', 'isLinked' => false]) : self::edges(1));
+        $border = $surface === 'step' && DesignDirection::contrast($palette['accent'], $bg) >= 3
+            ? $palette['accent'] : $this->mix($bg, $this->readable($bg), $surface === 'step' ? .55 : .22);
+        $this->color($settings, $type, 'border_color', $border);
+        if ($surface === 'step') return;
+        $this->put($settings, $type, 'border_radius', self::edges($this->direction['spacing']['radius']));
+        if ($surface === 'filled') {
+            $this->background($settings, $type, $bg);
+            $this->shadow($settings, $type, 'box_shadow', 14, 36, .11);
+        }
+        if ($this->direction['motion'] !== 'subtle') return;
+        foreach ($column['widgets'] as $widget) {
+            if (empty($widget['link'])) continue;
+            $this->shadow($settings, $type, 'box_shadow_hover', 16, 38, .15);
+            $this->hover($settings, $type, 'lift');
+            break;
+        }
+    }
+
+    private function photo_background(array &$settings, string $type, array $image): void
+    {
+        $this->put($settings, $type, 'background_image', $image, true);
+        $this->put($settings, $type, 'background_position', 'center center');
+        $this->put($settings, $type, 'background_size', 'cover');
+        $this->put($settings, $type, 'background_repeat', 'no-repeat');
+        $this->put($settings, $type, 'background_overlay_background', 'classic', true);
+        $this->put($settings, $type, 'background_overlay_color', '#101916', true);
+        $this->put($settings, $type, 'background_overlay_opacity', self::slider($this->create_plan ? .76 : .72), true);
+        $this->warnings[] = __('Text over photography uses a dark overlay. Verify contrast against the actual photo in the preview.', 'cort-ai-studio');
+    }
+
+    private function gradient(array &$settings, string $type, string $bg, string $fg, array $palette): void
+    {
+        $candidates = [$palette['surface'], $palette['accent'], $palette['dark']];
+        foreach ($candidates as $candidate) {
+            $stop = $this->mix($bg, $candidate, .22);
+            if ($stop !== $bg && DesignDirection::contrast($fg, $stop) >= 4.5) break;
+            $stop = $bg;
+        }
+        $this->put($settings, $type, 'background_background', 'gradient');
+        // Elementor interpolates both colors inside the angle control's gradient declaration.
+        // Literal stops keep that composite declaration valid in the frontend and editor.
+        unset($settings['__globals__']['background_color']);
+        if (empty($settings['__globals__'])) unset($settings['__globals__']);
+        $this->put($settings, $type, 'background_color_b', $stop);
+        $this->put($settings, $type, 'background_gradient_angle', self::slider(135, 'deg'));
+    }
+
+    private function mix(string $start, string $end, float $amount): string
+    {
+        $first = sscanf($start, '#%02x%02x%02x');
+        $last = sscanf($end, '#%02x%02x%02x');
+        $channels = array_map(static fn(int $a, int $b): int => (int) round($a + ($b - $a) * $amount), $first, $last);
+        return sprintf('#%02X%02X%02X', ...$channels);
     }
 
     private function compatible_inputs(array $input): array|WP_Error
@@ -213,6 +365,10 @@ final class VisualCompiler
         $type = $input['type'] ?? '';
         if (!is_string($type) || !isset(WidgetContracts::all()[$type])) return Support::error('widget', __('This widget has no reviewed classic authoring contract. Atomic and arbitrary widgets cannot be generated.', 'cort-ai-studio'));
         $status = $this->caps->status($type);
+        if ($this->create_plan && !$status['authoring'] && in_array($type, ['image', 'icon'], true)) {
+            $this->warnings[] = __('A secondary visual was omitted because its native widget is unavailable.', 'cort-ai-studio');
+            return [];
+        }
         $fallback = !$status['authoring'] || ($this->direction['motion'] === 'none' && in_array($type, ['animated-headline', 'flip-box'], true));
         $entries = ClassicWidgets::entries($input);
         if (is_wp_error($entries)) return $entries;
@@ -288,12 +444,12 @@ final class VisualCompiler
                     $this->put($settings, $type, 'width', self::slider(100, '%'), true);
                     $treatment = $input['image_treatment'] ?? 'landscape';
                     if (!in_array($treatment, ['landscape', 'portrait', 'square', 'natural'], true)) return $this->error();
-                    if ($treatment !== 'natural') {
+                    if ($treatment !== 'natural' && (!$this->create_plan || $this->caps->supports('image', ['height' => self::slider(360), 'object-fit' => 'cover']))) {
                         $height = match ($treatment) { 'portrait' => 540, 'square' => 350, default => $hero ? 470 : 360 };
-                        $this->responsive($settings, $type, 'height', [self::slider($height), self::slider(min($height, 370)), self::slider($treatment === 'square' ? 300 : 280)], true);
+                        $this->responsive($settings, $type, 'height', [self::slider($height), self::slider(min($height, 370)), self::slider($treatment === 'square' ? 300 : 280)], !$this->create_plan);
                         $this->put($settings, $type, 'object-fit', 'cover', true);
                     }
-                    $this->put($settings, $type, 'image_border_radius', self::edges($this->direction['spacing']['radius']), true);
+                    $this->put($settings, $type, 'image_border_radius', self::edges($this->direction['spacing']['radius']), !$this->create_plan);
                     if ($placeholder) { $this->put($settings, $type, 'caption_source', 'custom'); $this->put($settings, $type, 'caption', 'Image needed: ' . Text::plain($input['image_subject'] ?? $text, 120)); }
                 }
                 break;
@@ -301,7 +457,8 @@ final class VisualCompiler
                 $icon = in_array($input['icon'] ?? '', Blueprint::ICONS, true) ? $input['icon'] : 'check-circle';
                 $settings['selected_icon'] = ['value' => 'fas fa-' . $icon, 'library' => 'fa-solid'];
                 if ($type === 'icon-box') $settings += ['title_text' => esc_html($text), 'description_text' => esc_html($description), 'title_size' => 'h3'];
-                $this->put($settings, $type, 'primary_color', DesignDirection::contrast($this->direction['palette']['accent'], $bg) >= 3 ? $this->direction['palette']['accent'] : $fg);
+                $this->color($settings, $type, 'primary_color', DesignDirection::contrast($this->direction['palette']['accent'], $bg) >= 3 ? $this->direction['palette']['accent'] : $fg);
+                if ($this->create_plan && $type === 'icon') $this->put($settings, $type, 'size', self::slider(25));
                 break;
             case 'image-carousel':
                 $images = [];
@@ -330,14 +487,14 @@ final class VisualCompiler
             if ($type === 'image') $this->put($settings, $type, 'link_to', 'custom');
         }
         $align = in_array($input['align'] ?? '', ['left', 'center', 'right'], true) ? $input['align'] : 'left';
-        $this->responsive($settings, $type, 'align', [$align, $align, $align]);
+        $this->responsive($settings, $type, 'align', [$align, $input['tablet_align'] ?? $align, $input['mobile_align'] ?? $align]);
         $size = match ($role) { 'display' => $this->direction['typography']['display'], 'title' => $tag === 'h3' ? 26 : $this->direction['typography']['heading'], 'card_title' => 26, 'eyebrow', 'caption' => 14, default => $this->direction['typography']['body'] };
         $this->typography($settings, $type, $role, $size);
         $key = match ($type) { 'heading' => 'title_color', 'button' => 'button_text_color', 'icon', 'icon-box' => 'primary_color', 'image-box' => 'title_color', default => 'text_color' };
-        if (!in_array($type, ['icon', 'icon-box'], true)) $this->put($settings, $type, $key, DesignDirection::contrast($fg, $bg) >= 4.5 ? $fg : DesignDirection::readable($bg));
+        if (!in_array($type, ['icon', 'icon-box'], true)) $this->color($settings, $type, $key, DesignDirection::contrast($fg, $bg) >= 4.5 ? $fg : $this->readable($bg));
         if (in_array($type, ['icon-box', 'image-box'], true)) {
-            $this->put($settings, $type, 'title_color', $fg);
-            $this->put($settings, $type, 'description_color', $fg);
+            $this->color($settings, $type, 'title_color', $fg);
+            $this->color($settings, $type, 'description_color', $fg);
             $this->typography($settings, $type, 'title', 25, 'title_typography');
             $this->typography($settings, $type, 'body', 17, 'description_typography');
         }
@@ -359,23 +516,27 @@ final class VisualCompiler
         if ($type === 'button') {
             $secondary = $role === 'secondary_button';
             $buttonBg = $secondary ? $bg : $this->direction['palette']['accent'];
-            if (!$secondary && DesignDirection::contrast($buttonBg, $bg) < 3) $buttonBg = DesignDirection::contrast($this->direction['palette']['surface'], $bg) >= 3 ? $this->direction['palette']['surface'] : DesignDirection::readable($bg);
-            $buttonFg = $secondary ? $fg : DesignDirection::readable($buttonBg);
-            $this->put($settings, $type, 'background_color', $buttonBg, true);
-            $this->put($settings, $type, 'button_text_color', $buttonFg, true);
-            $this->put($settings, $type, 'border_border', 'solid'); $this->put($settings, $type, 'border_width', self::edges(1)); $this->put($settings, $type, 'border_color', $secondary ? $fg : $buttonBg);
+            if (!$secondary && DesignDirection::contrast($buttonBg, $bg) < 3) $buttonBg = DesignDirection::contrast($this->direction['palette']['surface'], $bg) >= 3 ? $this->direction['palette']['surface'] : $this->readable($bg);
+            $ink = $this->direction['palette']['accent_ink'];
+            $buttonFg = $secondary ? $fg : (($this->create_plan && $buttonBg === $this->direction['palette']['accent'] && DesignDirection::contrast($ink, $buttonBg) >= 4.5) ? $ink : $this->readable($buttonBg));
+            $this->color($settings, $type, 'background_color', $buttonBg, true);
+            $this->color($settings, $type, 'button_text_color', $buttonFg, true);
+            $this->put($settings, $type, 'border_border', 'solid'); $this->put($settings, $type, 'border_width', self::edges(1)); $this->color($settings, $type, 'border_color', $secondary ? $fg : $buttonBg);
             $this->put($settings, $type, 'border_radius', self::edges(match ($this->direction['button_style']) { 'pill' => 50, 'square' => 0, default => 10 }), true);
             $this->responsive($settings, $type, 'text_padding', [self::edges(16, 28), self::edges(15, 24), self::edges(15, 22)], true);
-            $hoverBg = $this->direction['palette']['dark'];
+            $hoverBg = $this->create_plan ? $this->mix($buttonBg, $buttonFg, .12) : $this->direction['palette']['dark'];
             $this->put($settings, $type, 'button_background_hover_background', 'classic');
-            $this->put($settings, $type, 'button_background_hover_color', $hoverBg, true);
-            $this->put($settings, $type, 'hover_color', DesignDirection::readable($hoverBg), true);
+            $this->color($settings, $type, 'button_background_hover_color', $hoverBg, !$this->create_plan);
+            $this->color($settings, $type, 'hover_color', $this->readable($hoverBg), !$this->create_plan);
             $this->put($settings, $type, 'button_hover_border_color', $hoverBg);
-            $this->put($settings, $type, 'hover_transition_duration', self::slider(.2, 's'));
-            $this->put($settings, $type, 'align_mobile', 'justify');
+            $this->put($settings, $type, 'hover_transition_duration', self::slider($this->create_plan && $this->direction['motion'] === 'none' ? 0 : .2, 's'));
+            if (!$this->create_plan) $this->put($settings, $type, 'align_mobile', 'justify');
         }
         if ($type === 'image' && $this->direction['motion'] === 'subtle' && ($input['hover'] ?? 'none') === 'zoom') $this->put($settings, $type, 'hover_animation', 'grow');
-        if ($this->direction['motion'] === 'subtle' && ($input['animation'] ?? 'none') !== 'none' && !in_array($type, ['image-carousel', 'animated-headline'], true)) $this->entrance($settings, $type, min(240, $index * 70));
+        $animate = $this->create_plan
+            ? $sectionIndex > 0 && !empty($input['secondary_entrance']) && $link === '' && in_array($type, ['image', 'icon'], true)
+            : ($input['animation'] ?? 'none') !== 'none' && !in_array($type, ['image-carousel', 'animated-headline'], true);
+        if ($this->direction['motion'] === 'subtle' && $animate) $this->entrance($settings, $type, $this->create_plan ? min(180, $index * 60) : min(240, $index * 70));
         if ($this->layout === 'flexbox') $this->put($settings, $type, '_margin', self::edges(0));
         $node = $this->node('widget', $settings, []); unset($node['isInner']); $node['widgetType'] = $type;
         return $node;
@@ -385,8 +546,12 @@ final class VisualCompiler
     {
         if (!$this->caps->control($type, $group . '_typography')) return;
         $heading = in_array($role, ['display', 'title', 'card_title', 'eyebrow'], true);
-        $this->put($settings, $type, $group . '_typography', 'custom');
         $font = $this->direction['typography'][$heading ? 'heading_font' : 'body_font'];
+        if ($this->create_plan && $font !== '' && in_array($role, ['title', 'body'], true) && !empty($this->caps->control($type, $group . '_typography')['global']['active'])) {
+            $settings['__globals__'][$group . '_typography'] = 'globals/typography?id=' . $font;
+            return;
+        }
+        $this->put($settings, $type, $group . '_typography', 'custom');
         if ($font !== '' && !empty($this->kit['fonts'][$font]['family'])) $this->put($settings, $type, $group . '_font_family', $this->kit['fonts'][$font]['family']);
         $weight = $this->kit['fonts'][$font]['weight'] ?? '';
         $button = in_array($role, ['primary_button', 'secondary_button'], true);
@@ -399,7 +564,25 @@ final class VisualCompiler
     private function background(array &$settings, string $type, string $color): void
     {
         $this->put($settings, $type, 'background_background', 'classic', true);
-        $this->put($settings, $type, 'background_color', $color, true);
+        $this->color($settings, $type, 'background_color', $color, true);
+    }
+
+    private function readable(string $background): string
+    {
+        return DesignDirection::readable($background, $this->create_plan);
+    }
+
+    private function color(array &$settings, string $type, string $key, string $color, bool $required = false): void
+    {
+        $this->put($settings, $type, $key, $color, $required);
+        if (!$this->create_plan) return;
+        unset($settings['__globals__'][$key]);
+        $ref = $this->direction['color_refs'][$color] ?? '';
+        $control = $this->caps->control($type, $key);
+        // Color controls inherit global support from the control class unless they override it.
+        if ($ref !== '' && ($control['type'] ?? '') === 'color' && ($control['global']['active'] ?? true)) {
+            $settings['__globals__'][$key] = 'globals/colors?id=' . $ref;
+        }
     }
 
     private function shadow(array &$settings, string $type, string $prefix, int $vertical, int $blur, float $opacity): void

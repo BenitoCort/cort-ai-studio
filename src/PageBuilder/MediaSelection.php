@@ -13,7 +13,7 @@ final class MediaSelection
 
     public function __construct(private array $media, private bool $allow_reuse = false) {}
 
-    public function choose(string $requested, string $subject, string $role): array
+    public function choose(string $requested, string $subject, string $role, bool $show_placeholder = true): array
     {
         $tokens = array_unique(preg_split('/[^a-z0-9]+/', strtolower(remove_accents($subject . ' ' . $role)), -1, PREG_SPLIT_NO_EMPTY) ?: []);
         $candidates = [];
@@ -43,7 +43,7 @@ final class MediaSelection
             $pending = empty($image['id']);
             if ($pending) $image = $this->placeholder();
             $this->assignments[] = ['subject' => Text::plain($subject, 140), 'role' => $role, 'ref' => $chosen['ref'], 'id' => (int) ($image['id'] ?? 0), 'placeholder' => $pending];
-            if ($pending) $this->warnings[] = __('An image is unavailable; an identifiable native placeholder is used.', 'cort-ai-studio');
+            if ($pending && $show_placeholder) $this->warnings[] = __('An image is unavailable; an identifiable native placeholder is used.', 'cort-ai-studio');
             return $image + ['placeholder' => $pending];
         }
         $this->warnings[] = __('No distinct relevant image is available for one component. Add media or allow image generation.', 'cort-ai-studio');

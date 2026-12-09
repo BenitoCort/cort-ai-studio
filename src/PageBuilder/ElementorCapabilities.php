@@ -58,6 +58,25 @@ final class ElementorCapabilities
         $settings[$key] = $value;
     }
 
+    public function supports(string $type, array $settings): bool
+    {
+        $saved = [];
+        foreach ($settings as $key => $value) $this->set($saved, $type, $key, $value);
+        return count($saved) === count($settings);
+    }
+
+    public function composition(string $layout): array
+    {
+        $type = $layout === 'flexbox' ? 'container' : 'section';
+        return [
+            'photo_overlay' => $this->supports($type, ['background_background' => 'classic', 'background_image' => [],
+                'background_overlay_background' => 'classic', 'background_overlay_color' => '#101916', 'background_overlay_opacity' => VisualCompiler::slider(.76)]),
+            'gradient' => $this->supports($type, ['background_background' => 'gradient', 'background_color' => '#101916',
+                'background_color_b' => '#35403C', 'background_gradient_angle' => VisualCompiler::slider(135, 'deg')]),
+            'entrance' => $this->supports('image', ['_animation' => 'fadeInUp']) || $this->supports('icon', ['_animation' => 'fadeInUp']),
+        ];
+    }
+
     public function widgets(): array
     {
         return array_values(array_filter(array_keys(WidgetContracts::all()), fn(string $type): bool => $this->status($type)['authoring']));

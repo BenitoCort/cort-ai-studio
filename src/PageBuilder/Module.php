@@ -60,10 +60,14 @@ final class Module
         $script_version = CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $script);
         wp_enqueue_script('cort-ai-page-builder', plugins_url($script, CORT_AI_STUDIO_FILE), [], $script_version, true);
         $efforts = [];
-        foreach (Settings::models() as $model => $label) $efforts[$model] = Settings::efforts($model);
+        $create_efforts = [];
+        foreach (Models::for_operation('create') as $model => $label) {
+            $create_efforts[$model] = Models::efforts($model, 'create');
+            if ($model !== Models::SOL) $efforts[$model] = Settings::efforts($model);
+        }
         wp_add_inline_script('cort-ai-page-builder', 'window.CortAIPageBuilder = ' . wp_json_encode([
             'root' => rest_url(\CortAIStudio\Rest::ROUTE . '/page-builder/'), 'nonce' => wp_create_nonce('wp_rest'),
-            'efforts' => $efforts,
+            'efforts' => $efforts, 'createEfforts' => $create_efforts,
             'strings' => [
                 'network' => __('The request could not be completed. Reload or resume the saved operation.', 'cort-ai-studio'),
                 'timeout' => __('WordPress took too long to respond. Try again or resume the saved operation.', 'cort-ai-studio'),
@@ -87,6 +91,9 @@ final class Module
                 'key_required' => __('Configure your OpenAI API key in Cort AI Studio Settings, then retry the status check.', 'cort-ai-studio'),
                 'model_required' => __('Select a supported OpenAI model.', 'cort-ai-studio'),
                 'effort_required' => __('Select a reasoning level supported by the OpenAI model.', 'cort-ai-studio'),
+                'create_brief' => __('Describe the page goal, required sections, brand and confirmed facts. For a story, include the origin and milestones you want to share.', 'cort-ai-studio'),
+                'section_plan' => __('Section plan', 'cort-ai-studio'),
+                'missing_information' => __('Information needed', 'cort-ai-studio'),
                 'new_page' => __('Create New Page', 'cort-ai-studio'),
                 'select_section' => __('Select a section', 'cort-ai-studio'), 'preview' => __('Proposal ready for review', 'cort-ai-studio'),
                 'generating' => __('Generating proposal', 'cort-ai-studio'), 'applied' => __('Changes saved and validated', 'cort-ai-studio'),

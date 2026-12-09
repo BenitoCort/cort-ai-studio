@@ -49,6 +49,7 @@ add_filter('pre_http_request', function ($pre, $args, $url) use (&$calls, &$next
     $payload = json_decode($args['body'] ?? '{}', true);
     $result = ($payload['text']['format']['name'] ?? '') === 'cort_ai_blog_article' ? $nextArticle : $nextPlan;
     if (($payload['text']['format']['name'] ?? '') === 'cort_ai_design_direction') $result = direction(max(1, count($nextPlan['sections'])));
+    if (($payload['text']['format']['name'] ?? '') === 'cort_ai_create_page' && !isset($nextPlan['direction'])) $result = create_from_basic_plan($nextPlan);
     return ['response' => ['code' => 200], 'body' => wp_json_encode(['id' => 'resp_isolated_' . count($calls), 'status' => 'completed', 'usage' => ['input_tokens' => 100, 'output_tokens' => 200, 'input_tokens_details' => ['cached_tokens' => 10]], 'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => wp_json_encode($result)]]]]]), 'headers' => []];
 }, 10, 3);
 
@@ -108,7 +109,7 @@ test('AI page generation, enforced preview approval, and draft-only creation', f
     release_cooldown(); $nextPlan = plan();
     $row = finish($service, $repo, usable($service->start(options())));
     check($row['status'] === 'preview', json_encode($row['warnings']));
-    check($row['usage']['input_tokens'] === 200 && $row['usage']['output_tokens'] === 400, 'Both planning and composition usage must be recorded.');
+    check($row['usage']['input_tokens'] === 100 && $row['usage']['output_tokens'] === 200, 'Create Page must account for the unified plan request.');
     wp_update_post(['ID' => $row['preview_id'], 'post_status' => 'publish']);
     check(get_post_status($row['preview_id']) === 'draft', 'A temporary proposal was published outside approval.');
     // A rejected manual publication may still update the timestamp; regenerate the preview hash.
@@ -365,6 +366,7 @@ test('Blog Writer request/schema and native draft pipeline remain usable', funct
 
 require __DIR__ . '/visual.php';
 require __DIR__ . '/classic-widgets.php';
+require __DIR__ . '/create-page.php';
 
 echo "\n$passed passed; $failed failed. Elementor " . ELEMENTOR_VERSION . '; WordPress ' . get_bloginfo('version') . '; PHP ' . PHP_VERSION . ".\n";
 exit($failed ? 1 : 0);

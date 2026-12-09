@@ -150,6 +150,10 @@ final class Usage
 
     private static function text_price(string $model, array $rates, int $input, int $output, int $cached = 0): float
     {
+        if ($model === 'gpt-6.2-sol') {
+            // Create Page uses Standard pricing for interactive background requests.
+            return (($input - $cached) * 2.00 + $cached * 0.10 + $output * 10.00) / 1000000;
+        }
         $key = 'gpt-6.1-terra' === $model ? 'terra' : 'luna';
         return (
             ($input - $cached) * $rates[$key . '_input'] +

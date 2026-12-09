@@ -69,7 +69,7 @@ PROMPT,
         }
         foreach ([['ink', 'background'], ['ink', 'surface'], ['muted', 'background'], ['accent_ink', 'accent'], ['on_dark', 'dark']] as [$fg, $bg]) {
             if (self::contrast($plan['palette'][$fg], $plan['palette'][$bg]) < 4.5) {
-                $plan['palette'][$fg] = self::readable($plan['palette'][$bg]);
+                $plan['palette'][$fg] = self::readable($plan['palette'][$bg], !empty($plan['create_plan']));
                 $warnings[] = __('Low-contrast palette text was adjusted to a readable foreground.', 'cort-ai-studio');
             }
         }
@@ -118,8 +118,11 @@ PROMPT,
         return (max($x, $y) + .05) / (min($x, $y) + .05);
     }
 
-    public static function readable(string $background): string
+    public static function readable(string $background, bool $allow_black = false): string
     {
-        return self::contrast('#FFFFFF', $background) >= self::contrast('#17211E', $background) ? '#FFFFFF' : '#17211E';
+        $white = self::contrast('#FFFFFF', $background);
+        $ink = self::contrast('#17211E', $background);
+        if ($allow_black && $white < 4.5 && $ink < 4.5) return '#000000';
+        return $white >= $ink ? '#FFFFFF' : '#17211E';
     }
 }

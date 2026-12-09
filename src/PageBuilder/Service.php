@@ -70,7 +70,12 @@ final class Service
             'reserve' => 0.0, 'adapter_version' => $availability['version'],
             'visual_pipeline' => $this->blueprint instanceof DesignPlanning && in_array($options['operation'], ['create', 'add'], true),
         ];
-        if ($state['visual_pipeline']) $state['stage'] = 'design_submit';
+        if ($options['operation'] === 'create' && $this->blueprint instanceof Blueprint) {
+            $required = ['heading', 'text-editor', 'button'];
+            if (array_diff($required, $analysis['design']['capabilities']['widgets'] ?? [])) return Support::error('widgets', __('Create Page requires the native Heading, Text Editor and Button widgets.', 'cort-ai-studio'));
+            $state['create_plan'] = true;
+            $state['create_capabilities'] = (new ElementorCapabilities())->composition($analysis['layout']);
+        } elseif ($state['visual_pipeline']) $state['stage'] = 'design_submit';
         if ($state['visual_pipeline'] && empty($analysis['design']['capabilities']['widgets'])) return Support::error('widgets', __('No compatible classic widgets are registered for page generation.', 'cort-ai-studio'));
         if (in_array($options['operation'], ['remove', 'reorder'], true)) {
             $state['plan'] = ['sections' => [], 'updates' => [], 'images' => [], 'summary' => $options['operation'] === 'remove' ? 'Remove the selected section and its children.' : 'Move the selected section to the chosen position.'];
@@ -80,7 +85,7 @@ final class Service
             $payload = $this->blueprint->request($state);
             if (strlen((string) wp_json_encode($payload)) > 90000) return Support::error('context', __('The selected page context is too large. Choose one section or use the visual editor.', 'cort-ai-studio'));
             $quote = Usage::quote($payload, $state['rates']) + $options['image_count'] * Usage::image_estimate($state['rates'], $options['quality']);
-            if ($state['visual_pipeline']) $quote += Usage::quote($this->blueprint->design_request($state), $state['rates'], 6000);
+            if ($state['stage'] === 'design_submit') $quote += Usage::quote($this->blueprint->design_request($state), $state['rates'], 6000);
             if ($state['budget'] > 0 && $quote > $state['budget']) return Support::error('budget', sprintf(__('Planned cost %s exceeds the article/page spending limit. Adjust the options or Settings.', 'cort-ai-studio'), Usage::dollars($quote)));
         }
         $row = $this->repository->create($options, $state);
@@ -147,7 +152,7 @@ final class Service
         $response = $this->api->start($payload);
         if (is_wp_error($response)) {
             if (!empty($response->get_error_data()['uncertain'])) $row['usage']['usage_incomplete'] = 1;
-            $this->fail($row, $response->get_error_message());
+            $this->fail($row, $this->generation_error($row, $response, true));
             return;
         }
         $id = $response['id'] ?? '';
@@ -168,6 +173,11 @@ final class Service
     {
         $response = $this->api->retrieve($row['state']['response_id']);
         if (is_wp_error($response)) {
+            if ($row['model'] === Models::SOL && in_array($response->get_error_code(), ['cort_ai_model', 'cort_ai_permission'], true)) {
+                $row['usage']['usage_incomplete'] = 1;
+                $this->fail($row, $this->generation_error($row, $response));
+                return;
+            }
             if (time() < $row['state']['deadline']) {
                 if (!empty($response->get_error_data()['uncertain']) || $response->get_error_code() === 'cort_ai_rate') $row['state']['retry_at'] = time() + 8;
                 else $row['state']['paused'] = $response->get_error_message();
@@ -195,19 +205,26 @@ final class Service
         $row['usage'] = Usage::add($row['usage'], $usage);
         if ($usage['usage_incomplete']) $row['state']['reserve'] += $row['state']['quote'] ?? 0;
         unset($row['state']['response_id'], $row['state']['retry_at']);
-        if (($response['status'] ?? '') !== 'completed') { $this->fail($row, $this->api->response_error($response)->get_error_message()); return; }
+        if (($response['status'] ?? '') !== 'completed') {
+            $this->fail($row, $this->generation_error($row, $this->api->response_error($response)));
+            return;
+        }
         if (($row['state']['response_kind'] ?? '') === 'design' && $this->blueprint instanceof DesignPlanning) {
             $direction = $this->blueprint->decode_design($response, $row['state']);
             if (is_wp_error($direction)) { $this->fail($row, $direction->get_error_message()); return; }
-            $row['state']['design_plan'] = $direction;
-            $row['state']['design_summary'] = ['art_direction' => $direction['art_direction'], 'palette' => $direction['palette'], 'responsive_strategy' => $direction['responsive_strategy'], 'image_strategy' => $direction['image_strategy']];
-            if ($row['state']['options']['operation'] === 'create' && ($row['state']['options']['document_layout'] ?? 'auto') === 'auto') $row['state']['options']['document_layout'] = $direction['document_layout'];
+            $this->record_design($row['state'], $direction);
             $row['state']['stage'] = 'submit';
             unset($row['state']['response_kind']);
             return;
         }
         $plan = $this->blueprint->decode($response);
         if (is_wp_error($plan)) { $this->fail($row, $plan->get_error_message()); return; }
+        if (!empty($row['state']['create_plan'])) {
+            $plan = (new CreatePagePlan())->normalize($plan, $row['state']);
+            if (is_wp_error($plan)) { $this->fail($row, $plan->get_error_message()); return; }
+            $this->record_design($row['state'], $plan['direction']);
+            unset($plan['direction']);
+        }
         if (count($plan['images']) > $row['state']['options']['image_count']) { $this->fail($row, __('The proposal requested more images than authorized.', 'cort-ai-studio')); return; }
         $seen = [];
         foreach ($plan['images'] as &$image) {
@@ -221,6 +238,9 @@ final class Service
             $row['state']['media'][$ref]['description'] = $image['prompt'];
         }
         unset($image);
+        if (!empty($row['state']['create_plan'])) {
+            foreach (['generated_1', 'generated_2'] as $ref) if (!isset($seen[$ref])) unset($row['state']['media'][$ref]);
+        }
         // Search again using concrete component subjects, which may not appear in the initial brief.
         if (!empty($row['state']['visual_pipeline']) && !empty($row['state']['options']['reuse_media'])) {
             $subjects = [];
@@ -494,7 +514,7 @@ final class Service
         return [
             'id' => $row['id'], 'page_id' => $row['page_id'], 'preview_id' => $row['preview_id'], 'title' => $state['options']['title'] ?? '',
             'operation' => $row['operation'], 'status' => $row['status'], 'stage' => $state['stage'] ?? '', 'created_at' => $row['created_at'],
-            'stage_label' => ($state['stage'] ?? '') === 'design_submit' || ($state['response_kind'] ?? '') === 'design' ? __('Planning visual direction…', 'cort-ai-studio') : (($state['stage'] ?? '') === 'submit' || ($state['stage'] ?? '') === 'poll' ? __('Composing native page content…', 'cort-ai-studio') : ''),
+            'stage_label' => $this->stage_label($state),
             'model' => $row['model'], 'usage' => $row['usage'], 'warnings' => array_values(array_unique($state['warnings'] ?? [])),
             'design_summary' => $state['design_summary'] ?? null, 'design_quality' => $state['design_quality'] ?? null,
             'document_layout' => $state['options']['document_layout'] ?? 'preserve',
@@ -528,6 +548,34 @@ final class Service
     private function fail(array &$row, string $message): void
     {
         $row['status'] = 'failed'; $row['state']['dispatch'] = ''; $row['state']['warnings'][] = $message;
+    }
+
+    private function generation_error(array $row, WP_Error $error, bool $submitting = false): string
+    {
+        $code = $error->get_error_code();
+        if ($row['model'] === Models::SOL && (in_array($code, ['cort_ai_model', 'cort_ai_permission'], true) || ($submitting && $code === 'cort_ai_not_found'))) {
+            return __('This OpenAI project key cannot access GPT-6.2 Sol. Select GPT-6.1 Terra in Create Page and try again.', 'cort-ai-studio');
+        }
+        return $error->get_error_message();
+    }
+
+    private function record_design(array &$state, array $direction): void
+    {
+        $state['design_plan'] = $direction;
+        $keys = ['art_direction', 'palette', 'responsive_strategy', 'image_strategy'];
+        if (!empty($state['create_plan'])) $keys[] = 'sections';
+        $state['design_summary'] = array_intersect_key($direction, array_flip($keys));
+        if ($state['options']['operation'] === 'create' && ($state['options']['document_layout'] ?? 'auto') === 'auto') {
+            $state['options']['document_layout'] = $direction['document_layout'];
+        }
+    }
+
+    private function stage_label(array $state): string
+    {
+        $stage = $state['stage'] ?? '';
+        if ($stage === 'design_submit' || ($state['response_kind'] ?? '') === 'design') return __('Planning visual direction…', 'cort-ai-studio');
+        if (!in_array($stage, ['submit', 'poll'], true)) return '';
+        return !empty($state['create_plan']) ? __('Planning the page design and writing content…', 'cort-ai-studio') : __('Composing native page content…', 'cort-ai-studio');
     }
 
     private function over_budget(array $row, float $quote): bool
@@ -564,14 +612,16 @@ final class Service
         $images = filter_var($input['image_count'] ?? 0, FILTER_VALIDATE_INT);
         if (!is_string($request) || !wp_is_uuid($request, 4) || $page === false || $page < 0 || $images === false || $images < 0 || $images > 2) return Support::error('input', __('Check the page and image options.', 'cort-ai-studio'));
         if (!in_array($op, self::OPERATIONS, true) || (($op === 'create') !== ($page === 0))) return Support::error('operation', __('Select an operation supported for this page selection.', 'cort-ai-studio'));
-        $model = Text::choice($input['model'] ?? $settings['model'], Settings::models(), '');
+        $model = Text::choice($input['model'] ?? $settings['model'], Models::for_operation($op), '');
         if ($model === '') return Support::error('model', __('Select a supported OpenAI model.', 'cort-ai-studio'));
-        $effort = Text::choice($input['effort'] ?? $settings['effort'], Settings::efforts($model), '');
+        $effort = Text::choice($input['effort'] ?? $settings['effort'], Models::efforts($model, $op), '');
         if ($effort === '') return Support::error('reasoning', __('Select a reasoning level supported by the OpenAI model.', 'cort-ai-studio'));
         $instructions = Text::field($input['instructions'] ?? '', 7000, true);
         $title = Text::field($input['title'] ?? '', 180);
         if ($op === 'create' && $title === '') return Support::error('title', __('Enter a page title.', 'cort-ai-studio'));
         if (!in_array($op, ['remove', 'reorder'], true) && $instructions === '') return Support::error('instructions', __('Enter AI instructions.', 'cort-ai-studio'));
+        $cta = $op === 'create' ? Blueprint::url($input['cta_destination'] ?? '') : '';
+        if ($cta === false) return Support::error('cta_destination', __('Enter a valid CTA URL, site path, section anchor, email link or phone link.', 'cort-ai-studio'));
         if ($images && !current_user_can('upload_files')) return Support::error('upload', __('Media upload permission is required for image generation.', 'cort-ai-studio'), 403);
         if (!is_array($input['media_ids'] ?? []) || count($input['media_ids'] ?? []) > 20) return Support::error('media', __('Select at most 20 media files.', 'cort-ai-studio'));
         foreach (['reuse_media', 'allow_image_reuse'] as $flag) if (isset($input[$flag]) && !is_bool($input[$flag])) return Support::error('media_options', __('Check the media selection options.', 'cort-ai-studio'));
@@ -587,6 +637,8 @@ final class Service
             'media_ids' => array_values(array_unique(array_map('absint', $input['media_ids'] ?? []))),
             'image_count' => $images, 'quality' => Text::choice($input['quality'] ?? $settings['quality'], Settings::qualities(), $settings['quality']),
             'document_layout' => $op === 'create' ? Text::choice($input['document_layout'] ?? 'auto', array_fill_keys(['auto', 'default', 'elementor_header_footer', 'elementor_canvas'], ''), 'default') : 'preserve',
+            'cta_destination' => $cta,
+            'motion' => $op === 'create' ? Text::choice($input['motion'] ?? 'auto', ['auto' => '', 'none' => ''], 'auto') : 'auto',
             'reuse_media' => $input['reuse_media'] ?? true, 'allow_image_reuse' => $input['allow_image_reuse'] ?? false,
             'size' => Text::choice($input['size'] ?? $settings['size'], Settings::sizes(), $settings['size']),
         ];

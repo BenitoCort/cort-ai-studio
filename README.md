@@ -1,8 +1,8 @@
-# Cort AI Studio 1.3.0
+# Cort AI Studio 1.3.1
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
-La navegación incluye Dashboard, AI Blog Writer, AI Page Builder, Coming Soon y Settings. AI Page Builder planifica la dirección visual antes del contenido y genera composiciones, tarjetas y estilos responsive nativos de Elementor. La versión 1.3 detecta los widgets por sus controles registrados, permite los compatibles de PRO Elements sin exigir Elementor Pro oficial y muestra el inventario en el panel. Consulta [la arquitectura, compatibilidad, limitaciones, pruebas e instrucciones de AI Page Builder](docs/page-builder.md). Atomic V4 continúa excluido; se admiten estructuras clásicas y Flexbox con verificación de guardado.
+La navegación incluye Dashboard, AI Blog Writer, AI Page Builder, Coming Soon y Settings. Create Page combina el diseño y el contenido en un plan para Elementor y genera borradores editables con composiciones adaptadas al objetivo de la página. El selector de Create Page ofrece GPT-6.1 Terra y GPT-6.2 Sol. Elementor y sus extensiones, incluido PRO Elements, aportan los widgets y controles que el generador puede usar. [Arquitectura, compatibilidad y pruebas de AI Page Builder](docs/page-builder.md).
 
 ## Instalar y configurar
 

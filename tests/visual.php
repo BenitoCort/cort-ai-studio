@@ -170,12 +170,26 @@ test('Invalid directions, unavailable controls/widgets, contrast and duplicate a
 });
 
 test('Five-section cafe orchestration finds library media by component subject without image charges', function () use ($service, $repo, &$nextPlan, &$calls) {
-    release_cooldown(); $nextPlan = cafe_plan('');
+    release_cooldown();
+    $nextPlan = create_plan([
+        create_section('Specialty coffee. A slower moment.', 'hero_split', 'Thoughtfully prepared drinks and fresh pastries.', ['media' => create_media('cafe atmosphere interior warm light'), 'cta' => ['label' => 'Explore the menu', 'link' => '#menu']]),
+        create_section('Made with care', 'editorial', 'A place for a conversation and a well-made cup.', ['media' => create_media('barista preparing artisan coffee')]),
+        create_section('Find your favorite', 'cards', 'Coffee and pastries', ['anchor' => 'menu', 'items' => [
+            create_item('Signature Latte', 'Smooth espresso with textured milk.', '', 'signature latte coffee cup'),
+            create_item('Cold Brew', 'Slow-steeped coffee served chilled.', '', 'cold brew iced drink'),
+            create_item('Fresh Pastries', 'A fresh accompaniment to your favorite drink.', '', 'fresh pastries bakery croissant'),
+        ]]),
+        create_section('A little more than coffee', 'features', 'A place to slow down.', ['tone' => 'dark', 'items' => [
+            create_item('Care in every cup', 'Attention from preparation to serving.', 'coffee'),
+            create_item('Simple ingredients', 'Coffee and fresh flavors at the center.', 'leaf'),
+        ]]),
+        create_section('Your next favorite moment', 'cta_band', 'Make time for a good cup.', ['tone' => 'accent', 'cta' => ['label' => 'Choose your next coffee', 'link' => '#menu']]),
+    ], [], cafe_direction());
     $before = count(array_filter($calls, static fn(array $call): bool => str_ends_with($call[1], '/images/generations')));
     $row = finish($service, $repo, usable($service->start(options('create', 0, ['reuse_media' => true, 'title' => 'Hospitality homepage']))));
     check($row['status'] === 'preview', wp_json_encode($row['warnings']));
     check($row['design_quality']['checks']['distinct_images'] === 5 && $row['design_quality']['checks']['placeholders'] === 0, 'Component subject search did not find the five available media subjects.');
-    check($row['usage']['input_tokens'] === 200 && count($row['changes']) === 5, 'Cafe planning/composition usage or section count mismatch.');
+    check($row['usage']['input_tokens'] === 100 && count($row['changes']) === 5, 'Cafe composition usage or section count mismatch.');
     check($before === count(array_filter($calls, static fn(array $call): bool => str_ends_with($call[1], '/images/generations'))), 'Library reuse must not invoke image generation.');
 });
 

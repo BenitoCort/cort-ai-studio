@@ -26,6 +26,7 @@ final class Blueprint implements PlanEngine, DesignPlanning
     public function request(array $state): array
     {
         $options = $state['options'];
+        if (!empty($state['create_plan'])) return (new CreatePagePlan())->request($state);
         $outline = $state['analysis']['tree'] ?? [];
         if (in_array($options['operation'], ['edit', 'content'], true)) {
             $outline = array_values(array_filter($outline, static fn(array $node): bool => $node['id'] === $options['section_id']));
@@ -74,6 +75,25 @@ PROMPT,
         $list = static fn(array $item): array => ['type' => 'array', 'items' => $item];
         $visual = !empty($state['visual_pipeline']);
         $widgets = $visual ? ($state['analysis']['design']['capabilities']['widgets'] ?? ElementorCapabilities::CORE_WIDGETS) : ElementorAdapter::WIDGETS;
+        $widget_fields = self::widget_fields($widgets, $visual);
+        $column_fields = ['widgets' => $list($object($widget_fields))];
+        if ($visual) $column_fields += ['width' => $integer, 'surface' => ['type' => 'string', 'enum' => ['none', 'card', 'image-overlay']], 'align' => ['type' => 'string', 'enum' => ['left', 'center', 'right']], 'media_ref' => $string, 'image_subject' => $string];
+        $section_fields = ['label' => $string, 'background' => $string, 'padding' => $integer, 'gap' => $integer, 'columns' => $list($object($column_fields))];
+        if ($visual) $section_fields += ['title' => $string, 'intro' => $string, 'eyebrow' => $string, 'pattern' => ['type' => 'string', 'enum' => DesignDirection::PATTERNS], 'tone' => ['type' => 'string', 'enum' => ['light', 'dark', 'accent']], 'anchor' => $string, 'media_ref' => $string, 'image_subject' => $string, 'heading_align' => ['type' => 'string', 'enum' => ['left', 'center', 'right']]];
+        return $object([
+            'summary' => $string, 'unsupported_reason' => $string,
+            'sections' => $list($object($section_fields)),
+            'updates' => $list($object(['id' => $string, 'field' => ['type' => 'string', 'enum' => ['title', 'editor', 'text', 'link', 'image']], 'value' => $string, 'media_ref' => $string])),
+            'images' => $list($object(['ref' => $string, 'title' => $string, 'alt' => $string, 'prompt' => $string])),
+        ]);
+    }
+
+    public static function widget_fields(array $widgets, bool $visual): array
+    {
+        $string = ['type' => 'string'];
+        $integer = ['type' => 'integer'];
+        $object = static fn(array $properties): array => ['type' => 'object', 'properties' => $properties, 'required' => array_keys($properties), 'additionalProperties' => false];
+        $list = static fn(array $item): array => ['type' => 'array', 'items' => $item];
         $widget_fields = [
             'type' => ['type' => 'string', 'enum' => $widgets], 'text' => $string,
             'link' => $string, 'media_ref' => $string, 'icon' => $string,
@@ -91,22 +111,14 @@ PROMPT,
             'counter_value' => $integer, 'counter_prefix' => $string, 'counter_suffix' => $string,
             'form_fields' => $list($object(['label' => $string, 'type' => ['type' => 'string', 'enum' => ['text', 'email', 'tel', 'textarea']], 'placeholder' => $string, 'required' => ['type' => 'boolean']])),
         ];
-        $column_fields = ['widgets' => $list($object($widget_fields))];
-        if ($visual) $column_fields += ['width' => $integer, 'surface' => ['type' => 'string', 'enum' => ['none', 'card', 'image-overlay']], 'align' => ['type' => 'string', 'enum' => ['left', 'center', 'right']], 'media_ref' => $string, 'image_subject' => $string];
-        $section_fields = ['label' => $string, 'background' => $string, 'padding' => $integer, 'gap' => $integer, 'columns' => $list($object($column_fields))];
-        if ($visual) $section_fields += ['title' => $string, 'intro' => $string, 'eyebrow' => $string, 'pattern' => ['type' => 'string', 'enum' => DesignDirection::PATTERNS], 'tone' => ['type' => 'string', 'enum' => ['light', 'dark', 'accent']], 'anchor' => $string, 'media_ref' => $string, 'image_subject' => $string, 'heading_align' => ['type' => 'string', 'enum' => ['left', 'center', 'right']]];
-        return $object([
-            'summary' => $string, 'unsupported_reason' => $string,
-            'sections' => $list($object($section_fields)),
-            'updates' => $list($object(['id' => $string, 'field' => ['type' => 'string', 'enum' => ['title', 'editor', 'text', 'link', 'image']], 'value' => $string, 'media_ref' => $string])),
-            'images' => $list($object(['ref' => $string, 'title' => $string, 'alt' => $string, 'prompt' => $string])),
-        ]);
+        return $widget_fields;
     }
 
     public function decode(array $response): array|WP_Error
     {
         $plan = $this->json_response($response);
         if (is_wp_error($plan)) return $plan;
+        if (isset($plan['direction']) && !array_key_exists('updates', $plan)) $plan['updates'] = [];
         foreach (['sections' => 12, 'updates' => 80, 'images' => 2] as $key => $limit) if (!is_array($plan[$key] ?? null) || !array_is_list($plan[$key]) || count($plan[$key]) > $limit) return ElementorAdapter::error('plan', __('OpenAI did not return a valid page proposal.', 'cort-ai-studio'));
         if (!empty($plan['unsupported_reason'])) return ElementorAdapter::error('scope', Text::plain($plan['unsupported_reason'], 500));
         $plan['summary'] = Text::plain($plan['summary'] ?? '', 1000);

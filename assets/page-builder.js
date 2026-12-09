@@ -29,7 +29,9 @@
     const pending = (row) => active(row) || row?.status === 'preview';
     const unfinished = () => current || (pending(operation) ? operation : null);
     const needsAI = (op) => !['remove', 'reorder'].includes(op);
-    const efforts = () => config.efforts[input('model').value] || {};
+    const modelEfforts = () => input('operation').value === 'create' ? config.createEfforts : config.efforts;
+    const efforts = () => modelEfforts()[input('model').value] || {};
+    let activeEffortChoices;
     const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
     const number = new Intl.NumberFormat(document.documentElement.lang || 'en');
     const usd = new Intl.NumberFormat(document.documentElement.lang || 'en', {style: 'currency', currency: 'USD', maximumFractionDigits: 6});
@@ -133,6 +135,9 @@
         if (fresh) input('operation').value = 'create';
         else if (!input('operation').selectedOptions[0] || input('operation').value === 'create') input('operation').value = 'add';
         const op = input('operation').value;
+        for (const option of input('model').options) option.hidden = option.disabled = !Object.hasOwn(modelEfforts(), option.value);
+        if (input('model').selectedOptions[0]?.disabled) input('model').value = Object.keys(modelEfforts())[0] || '';
+        syncEfforts();
         for (const el of root.querySelectorAll('[data-new-page]')) el.hidden = !fresh;
         input('title').required = fresh;
         find('section-field').hidden = fresh || op === 'add';
@@ -141,7 +146,7 @@
         find('anchor-field').hidden = find('position-field').hidden || !['before', 'after'].includes(input('position').value);
         input('anchor_id').required = !find('anchor-field').hidden;
         input('instructions').required = needsAI(op);
-        find('scope-note').textContent = ['remove', 'reorder'].includes(op) ? 'The selected section and position define the change. Instructions are optional; no OpenAI text request is made.' : ['edit', 'content'].includes(op) ? 'Only supported texts, links, buttons and images inside the selected section can change. Layout and other settings are preserved.' : 'Generates native sections, columns/containers and widgets. Advanced redesign and Atomic editing are not supported.';
+        find('scope-note').textContent = op === 'create' ? labels.create_brief : ['remove', 'reorder'].includes(op) ? 'The selected section and position define the change. Instructions are optional; no OpenAI text request is made.' : ['edit', 'content'].includes(op) ? 'Only supported texts, links, buttons and images inside the selected section can change. Layout and other settings are preserved.' : 'Generates native sections, columns/containers and widgets. Advanced redesign and Atomic editing are not supported.';
         lock();
     }
 
@@ -216,13 +221,15 @@
     find('search').addEventListener('click', () => loadPages(1));
     find('page-search').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); find('search').click(); } });
     for (const [name, delta] of [['pages-prev', -1], ['pages-next', 1]]) find(name).addEventListener('click', () => loadPages(pageNumber + delta));
-    input('model').addEventListener('change', () => {
+    function syncEfforts() {
         const value = input('effort').value;
         const choices = efforts();
+        if (choices === activeEffortChoices) return;
+        activeEffortChoices = choices;
         const levels = Object.keys(choices);
         input('effort').replaceChildren(...levels.map((id) => new Option(choices[id], id)));
         input('effort').value = levels.includes(value) ? value : (levels.includes('medium') ? 'medium' : (levels[0] || ''));
-    });
+    }
     find('media').addEventListener('click', () => {
         if (!window.wp?.media) return;
         const picker = wp.media({title: labels.media_title, button: {text: labels.media_button}, library: {type: 'image'}, multiple: true});
@@ -263,6 +270,20 @@
             const palette = node('div'); palette.className = 'cort-pb-palette';
             for (const [name, color] of Object.entries(operation.design_summary.palette)) { const swatch = node('span', `${name} ${color}`); swatch.title = `${name}: ${color}`; if (/^#[A-Fa-f0-9]{6}$/.test(color)) swatch.style.borderLeftColor = color; palette.append(swatch); }
             designReport.append(palette, node('p', operation.design_summary.responsive_strategy), node('p', `Page layout: ${layoutName(operation.document_layout)}`));
+            if (operation.design_summary.sections?.length) {
+                const sections = node('ol');
+                for (const section of operation.design_summary.sections) {
+                    const item = node('li');
+                    item.append(node('strong', section.name), document.createTextNode(` · ${section.pattern.replaceAll('_', ' ')}`), node('p', section.purpose));
+                    if (section.missing_information.length) {
+                        const missing = node('ul');
+                        for (const detail of section.missing_information) missing.append(node('li', detail));
+                        item.append(node('strong', labels.missing_information), missing);
+                    }
+                    sections.append(item);
+                }
+                designReport.append(node('h4', labels.section_plan), sections);
+            }
         }
         if (operation.design_quality) {
             designReport.append(node('h3', 'Design checks'));

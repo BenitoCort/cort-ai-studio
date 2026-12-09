@@ -24,3 +24,44 @@ function direction(int $sections = 1): array
         'image_strategy' => 'Distinct relevant subjects for each component.', 'responsive_strategy' => 'Proportional desktop columns, two-column tablet cards, full-width stacked mobile content.',
         'sections' => array_map(static fn(int $i): array => ['name' => 'Section ' . ($i + 1), 'purpose' => 'Confirmed business content', 'pattern' => $patterns[$i % count($patterns)], 'tone' => 'light', 'image_subject' => ''], range(0, $sections - 1))];
 }
+
+function create_media(string $subject = '', string $ref = ''): array
+{
+    return ['media_ref' => $ref, 'image_subject' => $subject, 'image_treatment' => 'landscape'];
+}
+
+function create_section(string $title, string $pattern, string $intro, array $extra = []): array
+{
+    return $extra + ['label' => $title, 'title' => $title, 'purpose' => $intro ?: 'Explain the requested topic.', 'pattern' => $pattern,
+        'eyebrow' => '', 'intro' => $intro, 'tone' => 'light', 'background_style' => $pattern === 'hero_cover' ? 'photo_overlay' : 'solid', 'anchor' => '',
+        'layout' => ['align' => 'left', 'mobile_align' => 'left', 'spacing' => 'standard', 'media_side' => 'right',
+            'split_ratio' => 'text_wide', 'tablet' => 'stack', 'grid_columns' => 3, 'item_style' => 'filled', 'entrance' => 'none'],
+        'media' => create_media(), 'cta' => ['label' => '', 'link' => ''], 'items' => [], 'components' => [], 'missing_information' => []];
+}
+
+function create_item(string $title, string $text, string $icon = '', string $photo = ''): array
+{
+    return ['title' => $title, 'text' => $text, 'icon' => $icon, 'media' => create_media($photo), 'cta' => ['label' => '', 'link' => '']];
+}
+
+function create_plan(array $sections, array $images = [], array $style = []): array
+{
+    foreach ($sections as $i => &$section) $section['heading_level'] = $i === 0 ? 'h1' : 'h2';
+    unset($section);
+    $style += direction();
+    unset($style['sections']);
+    return ['summary' => 'Compose editable sections.', 'unsupported_reason' => '', 'direction' => $style, 'sections' => $sections, 'images' => $images];
+}
+
+/** Reuse the basic lifecycle cases for the single-call Create Page path. */
+function create_from_basic_plan(array $basic): array
+{
+    $sections = [];
+    foreach ($basic['sections'] as $section) {
+        $widgets = $section['columns'][0]['widgets'];
+        $title = $widgets[0]['text'] ?: $section['label'];
+        $components = array_values(array_filter(array_slice($widgets, 2), static fn(array $widget): bool => $widget['type'] !== 'button'));
+        $sections[] = create_section($title, $sections ? 'content' : 'hero_centered', $widgets[1]['text'], ['label' => $section['label'], 'components' => $components]);
+    }
+    return create_plan($sections, $basic['images']);
+}

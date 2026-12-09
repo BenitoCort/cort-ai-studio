@@ -5,7 +5,7 @@ This release adds a native Elementor page workflow to Cort AI Studio. Blog Write
 ## Files and responsibilities
 
 ```text
-cort-ai-studio.php             Namespace-aware autoloader; version 1.3.0
+cort-ai-studio.php             Namespace-aware autoloader
 src/Plugin.php                 Registers the additional module
 src/Admin.php                  Shared dashboard navigation URLs
 src/PageBuilder/
@@ -17,6 +17,8 @@ src/PageBuilder/
   Support.php                  Builder-independent errors and canonical fingerprints
   ElementorAdapter.php         Elementor reading, validation, rendering, saving, fingerprints
   Blueprint.php                AI schema, constrained changes, native widget compilation
+  CreatePagePlan.php           Unified design and copy, section layouts, verified destinations
+  Models.php                   Create Page model and reasoning choices
   DesignPlanning.php           Optional plan-engine contract for the visual planning stage
   DesignDirection.php          Strict art-direction schema, palette/scale validation
   ElementorCapabilities.php    Registered classic widgets, control contracts, provider metadata
@@ -54,7 +56,7 @@ The existing `src/Writer.php`, `Article.php`, `Drafts.php`, `Jobs.php`, `Images.
 1. Select an ordinary WordPress page or choose **Create New Page**. Existing non-Elementor pages are not automatically converted. The adapter reads the saved main document, not an unreviewed autosave.
 2. Read the hierarchy and a bounded outline: IDs, widget types, labels, content, media references, local/global colors, typography, spacing, responsive settings, animations and CSS identifiers. Arbitrary custom CSS and executable widget content are not sent to the model. The active kit supplies global color/font references; it is read, never edited by this module.
 3. Persist an operation with a UUID, user, page, model, options, original snapshot, profile and rate/budget snapshot. Only one unfinished proposal per requesting user is allowed. Blog Writer's site-wide active slot is independent.
-4. For create/add, first request a strict visual direction, then a separate bounded composition/content plan through the existing Responses API transport. Both stages are resumable and their usage is added to the same operation. Edit/content request only scoped widget-field updates. The model cannot submit raw Elementor JSON, PHP, JavaScript, CSS or file writes. Remove/reorder are deterministic and incur no text API call. Pre-1.2 in-flight jobs retain the original compiler path.
+4. Create Page requests its design and copy together in one strict Responses API call. Add Section uses separate visual direction and composition requests. The operation records usage for each completed response. Edit and Update Content request scoped widget changes. Remove and Reorder run without a text request. In-flight operations resume with the plan format they started with.
 5. Resolve relevant Media Library references, compile native controls and validate scope/design before optional image charges. Discard unused image plans. Create a separate native Elementor **draft**; new pages persist their selected template through the document settings API. Generate optional images there using the existing Images API and Media Library service. A failed image leaves a native placeholder and warning; it does not discard the rest of the proposal. Recheck the final composition after images resolve.
 6. Save through Elementor's document API, compare the stored tree to the proposed tree, and render it with Elementor's frontend renderer. Any discarded/changed setting causes rejection. No original page has been written at this point.
 7. Open the normal WordPress frontend preview, in the iframe or a separate tab. The module observes actual Elementor output and marks the exact preview fingerprint reviewed at `wp_footer`. Merely having a preview URL does not authorize applying it. Desktop/tablet/mobile controls change iframe viewport width; this is not a claim of device/browser certification.
@@ -68,7 +70,7 @@ The browser advances generation in separate REST requests. Closing it pauses sub
 
 | Operation | Implemented behavior |
 | --- | --- |
-| Create New Page | Title/slug; 1–12 planned native sections, up to four columns per section; coherent visual tokens, desktop/tablet/mobile controls, optional subtle motion and document layout. Draft only. |
+| Create New Page | Title, slug and 1–12 planned native sections. Grids support up to eight items with two to four desktop columns. The proposal includes responsive styles, a section plan, editorial notes and optional secondary motion. Pages are saved as drafts. |
 | Add Section | One new section at start/end or before/after a selected top-level section. Existing elements and IDs are retained. |
 | Edit Existing Section / Update Content | Change supported heading text, text-editor paragraphs, button labels, links and image references inside one selected section. Existing layout, responsive controls and other settings are retained. |
 | Remove Section | Remove the selected top-level section and its children after preview and approval. Removing the last section is blocked. |
@@ -79,7 +81,26 @@ Generation can use twenty reviewed classic widget contracts when registered: `he
 
 New compositions use Flexbox when Elementor's container feature is active and classic sections/columns otherwise. Flexbox uses native `flex_gap`, gap-aware proportional widths and responsive wrapping. Classic uses a native section/column/inner-section hierarchy, proportional widths, column margins and widget spacing. Existing deeper hierarchies can be inspected and preserved, subject to validation, limits and available widgets. Any provider can supply a matching reviewed widget contract, including PRO Elements. Other registered classic widgets are inventoried and can remain unchanged if Elementor preserves their data exactly; automatic generation needs an explicit content adapter. Missing widget plugins block writes. Scoped AI content updates remain limited to the existing supported text/link/image fields; composite repeaters and integration settings are editable in Elementor.
 
-## Visual generation in 1.2
+## Create Page in 1.3.1
+
+The brief, site profile, kit, media metadata and registered widget and effect contracts drive the plan. The model chooses section purpose, pattern, copy, headings, media, background, spacing, alignment and CTA. The compiler determines their native Elementor representation and validates the result before creating a draft.
+
+| Pattern | Native composition |
+| --- | --- |
+| Split hero and editorial | 62/38, 50/50 or 42/58 columns. The image can sit on either side. The brief can choose to stack on tablet. Mobile puts the copy first. |
+| Cover and centered hero | A constrained content column with either a photographic background and dark overlay or a text-led composition. The cover uses a solid dark background when the photo or overlay controls are missing. |
+| Cards and features | Grids with optional photos or icons and filled, outlined or open surfaces. Two columns on tablet and one on mobile. |
+| Steps | Numbered groups with top borders and responsive columns. |
+| CTA band | Copy and a separate Button widget aligned side by side on desktop, then stacked. Solid and gradient treatments support contrast. |
+| Content, gallery and highlight | A flexible body for editorial copy and registered classic components. |
+
+The status report lists the purpose and layout of each section and shows the facts the editor still needs. When a requested section has no usable copy, the draft shows the specific information needed. Buttons use destinations supplied in the brief, CTA field or site profile, or anchors present in the proposal. Pages can use the kit’s global colors and typography groups. Display and card headline sizes use native responsive values with the chosen kit font. Elementor’s document settings hide the theme title so the generated H1 can lead the page.
+
+Gradient stops are editable local colors derived from the palette. Gradients and the first full-background hero use Elementor’s native lazy-load exemption to keep their backgrounds visible with the copy. The motion setting can disable motion for the entire proposal. Subtle entrance effects apply to secondary, unlinked media and icons when registered. Headings and primary actions are visible on load. The frontend accessibility stylesheet respects reduced motion.
+
+Create Page offers GPT-6.1 Terra and GPT-6.2 Sol alongside the existing GPT-6 Luna option. Both accept Low, Medium, High, Extra high and Max. Terra also accepts None. A Sol access error prompts the user to select Terra. Sol estimates use standard USD rates of $2.00 uncached input, $0.10 cached input and $10.00 output per million tokens. [Terra model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [Sol model documentation](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [reasoning levels](https://developers.openai.com/api/docs/guides/deployment-checklist).
+
+## Visual generation for Add Section and earlier proposals
 
 `DesignDirection` defines art direction, eight palette roles, confirmed kit font IDs, a type scale, spacing, content width, image strategy, motion and section purposes. Invalid colors/scales/fonts fail; low-contrast palette foregrounds are adjusted. Font family/weight can be copied from a confirmed kit entry while local responsive sizes remain editable. The kit itself is never changed. Section and card foregrounds are checked again against their actual solid backgrounds.
 
@@ -210,6 +231,14 @@ These are structure, CSS and metadata results. Media fixtures are synthetic JPEG
 Additional primary references used for 1.2: [responsive controls](https://developers.elementor.com/docs/editor-controls/responsive-control), [native box shadow group](https://developers.elementor.com/docs/editor-controls/group-control-box-shadow), [page settings/layouts](https://elementor.com/help/page-settings/), [motion effects and accessibility](https://elementor.com/help/motion-effects/), [Core/Pro capabilities](https://elementor.com/help/elementor-pro-vs-free/). The actual installed Core control definitions and emitted CSS were checked as well; documentation alone is not used to assert a native control exists.
 
 Live OpenAI generation, site-specific themes/addons/Pro widgets, custom breakpoints, every supported-version patch and visual behavior across real browsers/devices require staging validation with the site's own configuration. They are not implied by passing mocked-provider integration tests.
+
+### Recorded Create Page validation in 1.3.1
+
+All 43 integration cases passed on WordPress 7.1.5, PHP 8.2.12 and Elementor 4.4.0 with PRO Elements 4.3.2. The HTTP suite verified the real frontend preview, the required review step and draft approval. Tests exercised kit references, missing photos and editorial information, the Sol access message and model-specific reasoning.
+
+Chrome preview checks covered the About and Services drafts at 1440, 820 and 390 px. They verified one visible H1, responsive columns, CTA navigation, gradient visibility and reduced motion. Editor checks saved and reloaded a native Heading and container padding in each draft.
+
+The Terra and Sol requests used the same fixture, assets and Medium reasoning. The same synthetic token counts returned estimated costs of $0.001091 and $0.002181, respectively. Actual model latency and output quality require a live project key.
 
 ### Recorded 1.3 compatibility validation
 

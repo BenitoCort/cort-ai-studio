@@ -1,4 +1,5 @@
 <?php
+use CortAIStudio\PageBuilder\Models;
 use CortAIStudio\Settings;
 use CortAIStudio\Usage;
 
@@ -61,13 +62,22 @@ defined('ABSPATH') || exit;
                         </div>
                         <div class="cort-ai-field" data-anchor-field hidden><label for="pb-anchor"><?php esc_html_e('Anchor section', 'cort-ai-studio'); ?></label><select id="pb-anchor" name="anchor_id"></select></div>
                         <div class="cort-ai-field cort-ai-full"><label for="pb-instructions"><?php esc_html_e('AI instructions', 'cort-ai-studio'); ?></label><textarea id="pb-instructions" name="instructions" rows="8" maxlength="7000" required placeholder="<?php esc_attr_e('Add a services section with three cards and a clear call to action, using our brand colors.', 'cort-ai-studio'); ?>"></textarea><p class="description" data-scope-note></p></div>
+                        <div class="cort-ai-field" data-new-page>
+                            <label for="pb-cta-destination"><?php esc_html_e('Primary CTA destination (optional)', 'cort-ai-studio'); ?></label>
+                            <input id="pb-cta-destination" name="cta_destination" type="text" maxlength="2048" placeholder="/contact" aria-describedby="pb-cta-help">
+                            <p class="description" id="pb-cta-help"><?php esc_html_e('Use a real URL, site path, section anchor, email link or phone link.', 'cort-ai-studio'); ?></p>
+                        </div>
+                        <div class="cort-ai-field" data-new-page>
+                            <label for="pb-motion"><?php esc_html_e('Motion', 'cort-ai-studio'); ?></label>
+                            <select id="pb-motion" name="motion"><option value="auto"><?php esc_html_e('Plan from brief', 'cort-ai-studio'); ?></option><option value="none"><?php esc_html_e('No motion', 'cort-ai-studio'); ?></option></select>
+                        </div>
                     </div>
                 </section>
                 <section class="cort-ai-card">
-                    <div class="cort-ai-section-heading"><h2><?php esc_html_e('AI and media', 'cort-ai-studio'); ?></h2><p><?php esc_html_e('New compositions plan art direction before generating content. Both AI stages use your existing connection, profile and spending limit.', 'cort-ai-studio'); ?></p></div>
+                    <div class="cort-ai-section-heading"><h2><?php esc_html_e('AI and media', 'cort-ai-studio'); ?></h2><p><?php esc_html_e('Generation uses your saved brand profile, OpenAI connection and spending limit.', 'cort-ai-studio'); ?></p></div>
                     <div class="cort-ai-fields">
-                        <div class="cort-ai-field"><label for="pb-model"><?php esc_html_e('Model', 'cort-ai-studio'); ?></label><select id="pb-model" name="model"><?php foreach (Settings::models() as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['model']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
-                        <div class="cort-ai-field"><label for="pb-effort"><?php esc_html_e('Reasoning', 'cort-ai-studio'); ?></label><select id="pb-effort" name="effort"><?php foreach (Settings::efforts($settings['model']) as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['effort']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
+                        <div class="cort-ai-field"><label for="pb-model"><?php esc_html_e('Model', 'cort-ai-studio'); ?></label><select id="pb-model" name="model"><?php foreach (Models::for_operation('create') as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['model']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
+                        <div class="cort-ai-field"><label for="pb-effort"><?php esc_html_e('Reasoning', 'cort-ai-studio'); ?></label><select id="pb-effort" name="effort"><?php foreach (Models::efforts($settings['model'], 'create') as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['effort']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
                         <div class="cort-ai-field cort-ai-full">
                             <button type="button" class="button" data-media <?php disabled(!$uploads); ?>><?php esc_html_e('Select / upload images', 'cort-ai-studio'); ?></button><ul data-media-list class="cort-pb-media-list"></ul>
                             <p class="description"><?php esc_html_e('Reference selected images by media_ID in your instructions. Existing image alt text is managed in Media Library; shared files are not silently modified.', 'cort-ai-studio'); ?></p>
