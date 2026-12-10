@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Cort AI Studio
  * Description: Create blog drafts and native Elementor page proposals with OpenAI, previews, approval, and backups.
- * Version: 1.3.1
+ * Version: 1.3.4
  * Author: Benito Cortes
  * Requires at least: 6.5
  * Requires PHP: 8.1
@@ -20,7 +20,7 @@ if (version_compare(PHP_VERSION, '8.1', '<') || version_compare(get_bloginfo('ve
     return;
 }
 
-define('CORT_AI_STUDIO_VERSION', '1.3.1');
+define('CORT_AI_STUDIO_VERSION', '1.3.4');
 define('CORT_AI_STUDIO_FILE', __FILE__);
 
 spl_autoload_register(static function (string $class): void {

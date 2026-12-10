@@ -367,6 +367,7 @@ test('Blog Writer request/schema and native draft pipeline remain usable', funct
 require __DIR__ . '/visual.php';
 require __DIR__ . '/classic-widgets.php';
 require __DIR__ . '/create-page.php';
+require __DIR__ . '/create-page-design.php';
 
 echo "\n$passed passed; $failed failed. Elementor " . ELEMENTOR_VERSION . '; WordPress ' . get_bloginfo('version') . '; PHP ' . PHP_VERSION . ".\n";
 exit($failed ? 1 : 0);

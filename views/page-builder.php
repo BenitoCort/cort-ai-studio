@@ -1,5 +1,6 @@
 <?php
 use CortAIStudio\PageBuilder\Models;
+use CortAIStudio\PageBuilder\PageStyles;
 use CortAIStudio\Settings;
 use CortAIStudio\Usage;
 
@@ -66,6 +67,15 @@ defined('ABSPATH') || exit;
                             <label for="pb-cta-destination"><?php esc_html_e('Primary CTA destination (optional)', 'cort-ai-studio'); ?></label>
                             <input id="pb-cta-destination" name="cta_destination" type="text" maxlength="2048" placeholder="/contact" aria-describedby="pb-cta-help">
                             <p class="description" id="pb-cta-help"><?php esc_html_e('Use a real URL, site path, section anchor, email link or phone link.', 'cort-ai-studio'); ?></p>
+                        </div>
+                        <div class="cort-ai-field" data-new-page>
+                            <label for="pb-visual-style"><?php esc_html_e('Visual style', 'cort-ai-studio'); ?></label>
+                            <select id="pb-visual-style" name="visual_style" aria-describedby="pb-visual-style-help">
+                                <?php foreach (PageStyles::choices() as $id => $label) : ?>
+                                    <option value="<?php echo esc_attr($id); ?>" data-description="<?php echo esc_attr(PageStyles::description($id)); ?>"><?php echo esc_html($label); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <p class="description" id="pb-visual-style-help" data-visual-style-help><?php echo esc_html(PageStyles::description('auto')); ?></p>
                         </div>
                         <div class="cort-ai-field" data-new-page>
                             <label for="pb-motion"><?php esc_html_e('Motion', 'cort-ai-studio'); ?></label>

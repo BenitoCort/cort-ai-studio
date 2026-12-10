@@ -7,9 +7,10 @@ defined('ABSPATH') || exit;
 
 final class Images
 {
-    public function prompt(array $plan, string $style, string $size): string
+    public function prompt(array $plan, string $style, string $size, bool $page = false): string
     {
-        return 'Create a professional editorial blog image. Render an original, realistic visual with a clean composition in ' .
+        $subject = $page ? 'Create an editorial photograph for the specified website section. ' : 'Create a professional editorial blog image. ';
+        return $subject . 'Render an original, realistic visual with a clean composition in ' .
             $size . ' format. No text, watermarks or invented logos. Do not depict the scene as proof of real company work. ' .
             $plan['prompt'] . ($style === '' ? '' : "\nPreferred visual direction: " . $style);
     }

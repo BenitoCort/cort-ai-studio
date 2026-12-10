@@ -81,20 +81,27 @@ Generation can use twenty reviewed classic widget contracts when registered: `he
 
 New compositions use Flexbox when Elementor's container feature is active and classic sections/columns otherwise. Flexbox uses native `flex_gap`, gap-aware proportional widths and responsive wrapping. Classic uses a native section/column/inner-section hierarchy, proportional widths, column margins and widget spacing. Existing deeper hierarchies can be inspected and preserved, subject to validation, limits and available widgets. Any provider can supply a matching reviewed widget contract, including PRO Elements. Other registered classic widgets are inventoried and can remain unchanged if Elementor preserves their data exactly; automatic generation needs an explicit content adapter. Missing widget plugins block writes. Scoped AI content updates remain limited to the existing supported text/link/image fields; composite repeaters and integration settings are editable in Elementor.
 
-## Create Page in 1.3.1
+## Create Page in 1.3.4
 
 The brief, site profile, kit, media metadata and registered widget and effect contracts drive the plan. The model chooses section purpose, pattern, copy, headings, media, background, spacing, alignment and CTA. The compiler determines their native Elementor representation and validates the result before creating a draft.
+
+The form offers Automatic, Modern, Classic, Elegant, Minimalist and Bold. Automatic asks the model to choose from the same five styles based on the brief. An explicit selection takes priority. Each style guides the layout and backdrop choices and sets native ranges and values for typography, spacing, widths, corners, buttons, shadows and gradient intensity. Configured kit colors and fonts supply the brand base. Previously queued operations resume with their stored format.
 
 | Pattern | Native composition |
 | --- | --- |
 | Split hero and editorial | 62/38, 50/50 or 42/58 columns. The image can sit on either side. The brief can choose to stack on tablet. Mobile puts the copy first. |
+| Editorial introduction and image feature | Separate heading and prose columns for an introduction. A feature pairs a large photo with copy, details and an optional action. |
 | Cover and centered hero | A constrained content column with either a photographic background and dark overlay or a text-led composition. The cover uses a solid dark background when the photo or overlay controls are missing. |
-| Cards and features | Grids with optional photos or icons and filled, outlined or open surfaces. Two columns on tablet and one on mobile. |
-| Steps | Numbered groups with top borders and responsive columns. |
+| Services, cards and features | Image-led services and responsive grids with filled, outlined or open surfaces. A lead card can use a broader column. Tablet uses two columns and mobile uses one. |
+| Benefits and timeline | A side introduction with a vertical list of benefits separated by horizontal rules or numbered milestones on a vertical rule. |
+| Steps and alternating process | Numbered groups in a grid or alternating steps with a photo or number panel and a separate copy area. |
+| Team | Native portrait and text groups for names supplied in the brief or profile. |
 | CTA band | Copy and a separate Button widget aligned side by side on desktop, then stacked. Solid and gradient treatments support contrast. |
 | Content, gallery and highlight | A flexible body for editorial copy and registered classic components. |
 
-The status report lists the purpose and layout of each section and shows the facts the editor still needs. When a requested section has no usable copy, the draft shows the specific information needed. Buttons use destinations supplied in the brief, CTA field or site profile, or anchors present in the proposal. Pages can use the kit’s global colors and typography groups. Display and card headline sizes use native responsive values with the chosen kit font. Elementor’s document settings hide the theme title so the generated H1 can lead the page.
+The normalizer varies consecutive grids with matching geometry and card treatments. The status report lists the visual style, the purpose and layout of each section, and the facts the editor still needs. When a requested section has no usable copy, the draft shows the specific information needed. Buttons use supplied links, published pages detected on the site or verified local anchors. A CTA with a label and a missing destination stays in the draft as an unlinked Button widget with a configuration notice. Display and card headline sizes use native responsive values with the chosen kit font. Elementor’s document settings hide the theme title so the generated H1 can lead the page.
+
+The generator prioritizes the selected media reference and looks for a relevant match when that asset is unavailable. Image widgets read the attachment’s saved alt text and can use a page-specific descriptive fallback. Missing inline images use Elementor placeholders with replacement captions. Failed image requests retain the rest of the draft and add a notice. The existing authorized image slots, cost estimates and usage accounting apply.
 
 Gradient stops are editable local colors derived from the palette. Gradients and the first full-background hero use Elementor’s native lazy-load exemption to keep their backgrounds visible with the copy. The motion setting can disable motion for the entire proposal. Subtle entrance effects apply to secondary, unlinked media and icons when registered. Headings and primary actions are visible on load. The frontend accessibility stylesheet respects reduced motion.
 
@@ -231,6 +238,12 @@ These are structure, CSS and metadata results. Media fixtures are synthetic JPEG
 Additional primary references used for 1.2: [responsive controls](https://developers.elementor.com/docs/editor-controls/responsive-control), [native box shadow group](https://developers.elementor.com/docs/editor-controls/group-control-box-shadow), [page settings/layouts](https://elementor.com/help/page-settings/), [motion effects and accessibility](https://elementor.com/help/motion-effects/), [Core/Pro capabilities](https://elementor.com/help/elementor-pro-vs-free/). The actual installed Core control definitions and emitted CSS were checked as well; documentation alone is not used to assert a native control exists.
 
 Live OpenAI generation, site-specific themes/addons/Pro widgets, custom breakpoints, every supported-version patch and visual behavior across real browsers/devices require staging validation with the site's own configuration. They are not implied by passing mocked-provider integration tests.
+
+### Recorded Create Page validation in 1.3.4
+
+The disposable WordPress 7.1.5 installation passed 47 integration cases and the HTTP preview suite with PHP 8.2.12, Elementor 4.4.0 and PRO Elements 4.3.2. A job queued by 1.3.1 resumed after the update and produced an editable draft. Separate cases covered a removed Image widget, a failed image request, repeated grids, kit colors and alternative text.
+
+The real estate brief used Elegant and the bicycle workshop used Bold through Automatic. Chrome opened both drafts at 1440, 820 and 390 px and verified column order, image loading and responsive text. The tests followed local anchors and the published contact destination and checked the native button hover. The Elementor editor saved and reloaded a Heading and container padding on both pages. The fixture used controlled OpenAI responses and synthetic images. Live model generation and photographic quality remain pending.
 
 ### Recorded Create Page validation in 1.3.1
 

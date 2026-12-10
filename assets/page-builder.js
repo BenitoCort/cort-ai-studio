@@ -139,6 +139,9 @@
         if (input('model').selectedOptions[0]?.disabled) input('model').value = Object.keys(modelEfforts())[0] || '';
         syncEfforts();
         for (const el of root.querySelectorAll('[data-new-page]')) el.hidden = !fresh;
+        const visualStyle = input('visual_style');
+        visualStyle.disabled = !fresh;
+        find('visual-style-help').textContent = visualStyle.selectedOptions[0]?.dataset.description || '';
         input('title').required = fresh;
         find('section-field').hidden = fresh || op === 'add';
         input('section_id').required = !find('section-field').hidden;
@@ -267,6 +270,8 @@
         designReport.hidden = !operation.design_summary && !operation.design_quality;
         if (operation.design_summary) {
             designReport.append(node('h3', 'Design direction'), node('p', operation.design_summary.art_direction));
+            const visualStyle = config.visualStyles?.[operation.design_summary.visual_style];
+            if (typeof visualStyle === 'string') designReport.append(node('p', `${labels.visual_style} · ${visualStyle}`));
             const palette = node('div'); palette.className = 'cort-pb-palette';
             for (const [name, color] of Object.entries(operation.design_summary.palette)) { const swatch = node('span', `${name} ${color}`); swatch.title = `${name}: ${color}`; if (/^#[A-Fa-f0-9]{6}$/.test(color)) swatch.style.borderLeftColor = color; palette.append(swatch); }
             designReport.append(palette, node('p', operation.design_summary.responsive_strategy), node('p', `Page layout: ${layoutName(operation.document_layout)}`));

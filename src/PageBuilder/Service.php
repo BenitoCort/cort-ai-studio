@@ -60,13 +60,14 @@ final class Service
             if ($options['operation'] !== 'add' && !in_array($options['section_id'], $ids, true)) return Support::error('section', __('Select an existing top-level section.', 'cort-ai-studio'));
             if (in_array($options['position'], ['before', 'after'], true) && (!in_array($options['anchor_id'], $ids, true) || ($options['operation'] === 'reorder' && $options['anchor_id'] === $options['section_id']))) return Support::error('position', __('Select a different section as the insertion anchor.', 'cort-ai-studio'));
         }
-        $media = $this->media($options['media_ids'], $source['elements'] ?? [], $options);
+        $warnings = [];
+        $media = $this->media($options['media_ids'], $source['elements'] ?? [], $options, [], $warnings);
         if (is_wp_error($media)) return $media;
         for ($i = 1; $i <= $options['image_count']; ++$i) $media['generated_' . $i] = ['ref' => 'generated_' . $i, 'title' => 'Optional AI image', 'alt' => '', 'image' => ['id' => 0, 'url' => '']];
         $state = [
             'options' => $options, 'source' => $source, 'source_hash' => $source ? $this->adapter->fingerprint($source) : '',
             'analysis' => $analysis, 'profile' => $settings['profile'], 'rates' => $settings['rates'], 'budget' => $settings['budget'],
-            'style' => $settings['style'], 'media' => $media, 'warnings' => [], 'stage' => 'submit', 'dispatch' => '',
+            'style' => $settings['style'], 'media' => $media, 'warnings' => $warnings, 'stage' => 'submit', 'dispatch' => '',
             'reserve' => 0.0, 'adapter_version' => $availability['version'],
             'visual_pipeline' => $this->blueprint instanceof DesignPlanning && in_array($options['operation'], ['create', 'add'], true),
         ];
@@ -74,6 +75,8 @@ final class Service
             $required = ['heading', 'text-editor', 'button'];
             if (array_diff($required, $analysis['design']['capabilities']['widgets'] ?? [])) return Support::error('widgets', __('Create Page requires the native Heading, Text Editor and Button widgets.', 'cort-ai-studio'));
             $state['create_plan'] = true;
+            $state['create_design_version'] = 2;
+            $state['site_destinations'] = $this->site_destinations();
             $state['create_capabilities'] = (new ElementorCapabilities())->composition($analysis['layout']);
         } elseif ($state['visual_pipeline']) $state['stage'] = 'design_submit';
         if ($state['visual_pipeline'] && empty($analysis['design']['capabilities']['widgets'])) return Support::error('widgets', __('No compatible classic widgets are registered for page generation.', 'cort-ai-studio'));
@@ -233,6 +236,7 @@ final class Service
             $seen[$ref] = true;
             $image = ['ref' => $ref, 'title' => Text::plain($image['title'] ?? '', 140), 'alt' => Text::plain($image['alt'] ?? '', 180), 'prompt' => Text::plain($image['prompt'] ?? '', 1400)];
             if ($image['prompt'] === '') { $this->fail($row, __('The image brief was empty.', 'cort-ai-studio')); return; }
+            if (($row['state']['create_design_version'] ?? 1) >= 2 && $image['alt'] === '') $image['alt'] = $image['title'];
             $row['state']['media'][$ref]['title'] = $image['title'];
             $row['state']['media'][$ref]['alt'] = $image['alt'];
             $row['state']['media'][$ref]['description'] = $image['prompt'];
@@ -252,7 +256,7 @@ final class Service
             };
             $readSubjects($plan['sections']);
             if ($subjects) {
-                $available = $this->media($row['state']['options']['media_ids'], $row['state']['source']['elements'] ?? [], $row['state']['options'], array_slice(array_unique($subjects), 0, 24));
+                $available = $this->media($row['state']['options']['media_ids'], $row['state']['source']['elements'] ?? [], $row['state']['options'], array_slice(array_unique($subjects), 0, 24), $row['state']['warnings']);
                 if (is_wp_error($available)) { $this->fail($row, $available->get_error_message()); return; }
                 $row['state']['media'] = array_replace($row['state']['media'], $available);
             }
@@ -289,7 +293,9 @@ final class Service
         if ($this->over_budget($row, $quote)) { $state['warnings'][] = __('Remaining images were skipped because of the estimated spending limit.', 'cort-ai-studio'); $state['stage'] = 'save_preview'; return; }
         if (function_exists('set_time_limit')) @set_time_limit(150);
         $this->checkpoint($row, 'image_request');
-        $response = $this->api->image($this->images->prompt($plan, $state['style'], $state['options']['size']), $state['options']['size'], $state['options']['quality']);
+        $visual_style = $state['design_plan']['visual_style'] ?? '';
+        $style = trim($state['style'] . "\n" . (PageStyles::briefs()[$visual_style] ?? ''));
+        $response = $this->api->image($this->images->prompt($plan, $style, $state['options']['size'], $visual_style !== ''), $state['options']['size'], $state['options']['quality']);
         if (is_wp_error($response)) {
             if (!empty($response->get_error_data()['uncertain'])) { $row['usage']['usage_incomplete'] = 1; $state['reserve'] += $quote; }
             $state['warnings'][] = $response->get_error_message();
@@ -563,7 +569,7 @@ final class Service
     {
         $state['design_plan'] = $direction;
         $keys = ['art_direction', 'palette', 'responsive_strategy', 'image_strategy'];
-        if (!empty($state['create_plan'])) $keys[] = 'sections';
+        if (!empty($state['create_plan'])) $keys = [...$keys, 'sections', 'visual_style'];
         $state['design_summary'] = array_intersect_key($direction, array_flip($keys));
         if ($state['options']['operation'] === 'create' && ($state['options']['document_layout'] ?? 'auto') === 'auto') {
             $state['options']['document_layout'] = $direction['document_layout'];
@@ -622,6 +628,8 @@ final class Service
         if (!in_array($op, ['remove', 'reorder'], true) && $instructions === '') return Support::error('instructions', __('Enter AI instructions.', 'cort-ai-studio'));
         $cta = $op === 'create' ? Blueprint::url($input['cta_destination'] ?? '') : '';
         if ($cta === false) return Support::error('cta_destination', __('Enter a valid CTA URL, site path, section anchor, email link or phone link.', 'cort-ai-studio'));
+        $visual_style = $op === 'create' ? Text::choice($input['visual_style'] ?? 'auto', PageStyles::choices(), '') : 'auto';
+        if ($visual_style === '') return Support::error('visual_style', __('Select an available visual style.', 'cort-ai-studio'));
         if ($images && !current_user_can('upload_files')) return Support::error('upload', __('Media upload permission is required for image generation.', 'cort-ai-studio'), 403);
         if (!is_array($input['media_ids'] ?? []) || count($input['media_ids'] ?? []) > 20) return Support::error('media', __('Select at most 20 media files.', 'cort-ai-studio'));
         foreach (['reuse_media', 'allow_image_reuse'] as $flag) if (isset($input[$flag]) && !is_bool($input[$flag])) return Support::error('media_options', __('Check the media selection options.', 'cort-ai-studio'));
@@ -641,10 +649,26 @@ final class Service
             'motion' => $op === 'create' ? Text::choice($input['motion'] ?? 'auto', ['auto' => '', 'none' => ''], 'auto') : 'auto',
             'reuse_media' => $input['reuse_media'] ?? true, 'allow_image_reuse' => $input['allow_image_reuse'] ?? false,
             'size' => Text::choice($input['size'] ?? $settings['size'], Settings::sizes(), $settings['size']),
-        ];
+        ] + ($op === 'create' ? ['visual_style' => $visual_style] : []);
     }
 
-    private function media(array $selected, array $elements, array $options, array $subjects = []): array|WP_Error
+    private function site_destinations(): array
+    {
+        $pages = get_posts([
+            'post_type' => 'page', 'post_status' => 'publish', 'has_password' => false,
+            'posts_per_page' => 35, 'orderby' => ['menu_order' => 'ASC', 'title' => 'ASC', 'ID' => 'ASC'],
+        ]);
+        $destinations = [];
+        foreach ($pages as $page) {
+            if (!is_post_publicly_viewable($page)) continue;
+            $title = Text::plain(get_the_title($page), 120);
+            $url = Blueprint::url(get_permalink($page));
+            if ($title !== '' && $url) $destinations[] = ['title' => $title, 'url' => $url];
+        }
+        return $destinations;
+    }
+
+    private function media(array $selected, array $elements, array $options, array $subjects = [], array &$warnings = []): array|WP_Error
     {
         $ids = $selected;
         $readMedia = function (array $values) use (&$readMedia, &$ids): void {
@@ -673,12 +697,18 @@ final class Service
         }
         $media = [];
         foreach (array_slice(array_unique($ids), 0, 100) as $id) {
-            if (!wp_attachment_is_image($id) || !current_user_can('read_post', $id) || !in_array(get_post_mime_type($id), ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'], true)) {
-                if (in_array($id, $selected, true)) return Support::error('media', __('A selected media file is unavailable or is not a supported image.', 'cort-ai-studio'));
+            $url = wp_get_attachment_url($id);
+            if (!$url || !wp_attachment_is_image($id) || !current_user_can('read_post', $id) || !in_array(get_post_mime_type($id), ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'], true)) {
+                if (in_array($id, $selected, true)) {
+                    $notice = __('A selected media file is unavailable or is not a supported image.', 'cort-ai-studio');
+                    if (!isset($options['visual_style'])) return Support::error('media', $notice);
+                    $warnings[] = $notice;
+                }
                 continue;
             }
             $info = wp_get_attachment_metadata($id);
-            $media['media_' . $id] = ['ref' => 'media_' . $id, 'title' => Text::plain(get_the_title($id), 120), 'alt' => Text::plain((string) get_post_meta($id, '_wp_attachment_image_alt', true), 180), 'description' => Text::plain((string) get_post_field('post_content', $id), 200), 'width' => (int) ($info['width'] ?? 0), 'height' => (int) ($info['height'] ?? 0), 'automatic' => !in_array($id, $explicit, true), 'image' => ['id' => $id, 'url' => wp_get_attachment_url($id)]];
+            $media['media_' . $id] = ['ref' => 'media_' . $id, 'title' => Text::plain(get_the_title($id), 120), 'alt' => Text::plain((string) get_post_meta($id, '_wp_attachment_image_alt', true), 180), 'description' => Text::plain((string) get_post_field('post_content', $id), 200), 'width' => (int) ($info['width'] ?? 0), 'height' => (int) ($info['height'] ?? 0), 'automatic' => !in_array($id, $explicit, true), 'image' => ['id' => $id, 'url' => $url]];
+            if (isset($options['visual_style'])) $media['media_' . $id]['caption'] = Text::plain(wp_get_attachment_caption($id), 180);
         }
         return $media;
     }

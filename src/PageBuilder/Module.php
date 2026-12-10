@@ -37,6 +37,7 @@ final class Module
         add_filter('display_post_states', [$this, 'post_states'], 10, 2);
         add_action('wp_enqueue_scripts', [$this, 'frontend_assets']);
         add_action('elementor_pro/forms/validation', [DraftForm::class, 'validate'], 10, 2);
+        add_filter('elementor/widget/render_content', [ImageAlternative::class, 'render'], 10, 2);
     }
 
     public static function can_edit(): bool
@@ -68,6 +69,7 @@ final class Module
         wp_add_inline_script('cort-ai-page-builder', 'window.CortAIPageBuilder = ' . wp_json_encode([
             'root' => rest_url(\CortAIStudio\Rest::ROUTE . '/page-builder/'), 'nonce' => wp_create_nonce('wp_rest'),
             'efforts' => $efforts, 'createEfforts' => $create_efforts,
+            'visualStyles' => PageStyles::choices(),
             'strings' => [
                 'network' => __('The request could not be completed. Reload or resume the saved operation.', 'cort-ai-studio'),
                 'timeout' => __('WordPress took too long to respond. Try again or resume the saved operation.', 'cort-ai-studio'),
@@ -93,6 +95,7 @@ final class Module
                 'effort_required' => __('Select a reasoning level supported by the OpenAI model.', 'cort-ai-studio'),
                 'create_brief' => __('Describe the page goal, required sections, brand and confirmed facts. For a story, include the origin and milestones you want to share.', 'cort-ai-studio'),
                 'section_plan' => __('Section plan', 'cort-ai-studio'),
+                'visual_style' => __('Visual style', 'cort-ai-studio'),
                 'missing_information' => __('Information needed', 'cort-ai-studio'),
                 'new_page' => __('Create New Page', 'cort-ai-studio'),
                 'select_section' => __('Select a section', 'cort-ai-studio'), 'preview' => __('Proposal ready for review', 'cort-ai-studio'),
