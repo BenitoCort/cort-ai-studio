@@ -30,6 +30,7 @@ $statuses = [
             <?php if (\CortAIStudio\PageBuilder\Module::can_edit()) : ?>
                 <a class="button" href="<?php echo esc_url($this->url('page_builder')); ?>">AI Page Builder</a>
             <?php endif; ?>
+            <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=' . \CortAIStudio\SeoOptimizer\Module::PAGE)); ?>">AI SEO Optimizer</a>
             <a href="<?php echo esc_url($this->url('coming_soon')); ?>"><?php esc_html_e('Coming Soon', 'cort-ai-studio'); ?></a>
         </div>
     </section>

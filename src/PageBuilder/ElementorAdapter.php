@@ -74,14 +74,8 @@ final class ElementorAdapter implements Adapter
         if (!$post || $post->post_type !== 'page' || !in_array($post->post_status, ['draft', 'publish', 'private', 'pending', 'future'], true) || !current_user_can('edit_post', $id)) {
             return self::error('page', __('Select a page you are allowed to edit.', 'cort-ai-studio'), 403);
         }
-        $doc = $this->document($id);
-        if (!$doc) return self::error('elementor', __('Elementor could not load this document.', 'cort-ai-studio'));
-        $raw = get_post_meta($id, '_elementor_data', true);
-        if (is_string($raw) && strlen($raw) > self::MAX_BYTES) return self::error('size', __('This page is too large for this release. Edit it in Elementor.', 'cort-ai-studio'));
-        $elements = $doc->get_elements_data();
-        if (!is_array($elements) || (is_string($raw) && $raw !== '' && !is_array(json_decode($raw, true, 64)))) {
-            return self::error('structure', __('The Elementor data is unreadable. Nothing was changed.', 'cort-ai-studio'));
-        }
+        $elements = $this->read_elements($id);
+        if (is_wp_error($elements)) return $elements;
         $meta = [];
         foreach (get_post_meta($id) as $key => $values) {
             if (self::protected_key($key) && !in_array($key, self::CACHE_KEYS, true)) {
@@ -92,6 +86,21 @@ final class ElementorAdapter implements Adapter
         $fields = ['post_title', 'post_name', 'post_status', 'post_content', 'post_excerpt', 'post_password', 'post_parent', 'menu_order', 'post_modified_gmt'];
         $snapshot = ['elements' => $elements, 'meta' => $meta, 'post' => array_intersect_key(get_object_vars($post), array_flip($fields))];
         return strlen((string) wp_json_encode($snapshot)) <= self::MAX_BYTES * 3 ? $snapshot : self::error('size', __('The page backup exceeds the supported size.', 'cort-ai-studio'));
+    }
+
+    /** Read the saved Elementor tree without rendering widgets or building an editing outline. */
+    public function read_elements(int $id): array|WP_Error
+    {
+        if (!current_user_can('edit_post', $id)) return self::error('page', __('Select content you are allowed to edit.', 'cort-ai-studio'), 403);
+        $doc = $this->document($id);
+        if (!$doc) return self::error('elementor', __('Elementor could not load this document.', 'cort-ai-studio'));
+        $raw = get_post_meta($id, '_elementor_data', true);
+        if (is_string($raw) && strlen($raw) > self::MAX_BYTES) return self::error('size', __('This page is too large for this release. Edit it in Elementor.', 'cort-ai-studio'));
+        $elements = $doc->get_elements_data();
+        if (!is_array($elements) || (is_string($raw) && $raw !== '' && !is_array(json_decode($raw, true, 64)))) {
+            return self::error('structure', __('The Elementor data is unreadable. Nothing was changed.', 'cort-ai-studio'));
+        }
+        return $elements;
     }
 
     public static function protected_key(string $key): bool

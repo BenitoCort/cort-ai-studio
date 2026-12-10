@@ -1,8 +1,10 @@
-# Cort AI Studio 1.3.4
+# Cort AI Studio 1.3.5
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
-La navegación incluye Dashboard, AI Blog Writer, AI Page Builder, Coming Soon y Settings. Create Page combina el diseño y el contenido en un plan para Elementor y genera borradores editables con composiciones adaptadas al objetivo de la página. El selector visual ofrece Modern, Classic, Elegant, Minimalist, Bold y una opción automática. El generador combina introducciones editoriales, servicios con imágenes, beneficios con separadores, procesos y perfiles de equipo. Create Page ofrece GPT-6.1 Terra y GPT-6.2 Sol. Elementor y sus extensiones, incluido PRO Elements, aportan los widgets y controles disponibles. [Arquitectura, compatibilidad y pruebas de AI Page Builder](docs/page-builder.md).
+La navegación incluye Dashboard, AI Blog Writer, AI Page Builder, AI SEO Optimizer, Coming Soon y Settings. Create Page combina el diseño y el contenido en un plan para Elementor y genera borradores editables con composiciones adaptadas al objetivo de la página. El selector visual ofrece Modern, Classic, Elegant, Minimalist, Bold y una opción automática. El generador combina introducciones editoriales, servicios con imágenes, beneficios con separadores, procesos y perfiles de equipo. Create Page ofrece GPT-6.1 Terra y GPT-6.2 Sol. Elementor y sus extensiones, incluido PRO Elements, aportan los widgets y controles disponibles. [Arquitectura, compatibilidad y pruebas de AI Page Builder](docs/page-builder.md).
+
+AI SEO Optimizer analiza páginas y entradas de WordPress, propone un título SEO y una metadescripción en una sola solicitud y permite editar el texto alternativo de los usos de imagen que selecciones. Guarda los campos aprobados en Rank Math, Yoast SEO o Cort AI Studio. [Uso, alcance del guardado y pruebas de AI SEO Optimizer](docs/seo-optimizer.md).
 
 ## Instalar y configurar
 
@@ -33,6 +35,7 @@ La clave guardada en Settings se almacena en una opción de WordPress sin autolo
 | Imágenes | GPT Image 2.6 Flare genera hasta una destacada y dos para el contenido. Admite calidad Low, Medium y High, con formato horizontal, cuadrado o vertical. Guarda JPEG con título y alt en la Biblioteca de medios y copia el alt al bloque de imagen del artículo. |
 | Consumo | Registra el usuario, la fecha, el modelo, el estado, el artículo, los tokens, las imágenes, las búsquedas y el costo estimado en USD. El Dashboard muestra el historial y los totales. |
 | AI Page Builder | Planificación visual y composición en dos solicitudes, jerarquía tipográfica, once patrones de sección, tarjetas, overlays, gradientes, hover y movimiento reducido. Tres tamaños responsive, selección contextual de medios sin repetición por defecto y comprobaciones antes del guardado. Permite elegir Default, Full Width o Canvas para páginas nuevas; conserva el layout de las existentes. |
+| AI SEO Optimizer | Título SEO, metadescripción y alt de imágenes editables con selección, aprobación y respaldo. Compatibilidad con WordPress clásico, Gutenberg, Elementor Classic y Flexbox. Visión opcional para archivos seleccionados de la Biblioteca de medios. |
 
 El generador inicia con SEO y enlaces internos activados. La búsqueda externa y las imágenes se activan en cada artículo. El título y la descripción SEO propios quedan disponibles para edición y copia. Su publicación en el HTML público se gestiona desde un plugin SEO o la configuración del tema.
 
@@ -55,6 +58,7 @@ Las etapas de texto y búsqueda solicitan el modo de ejecución en segundo plano
 | `src/OpenAI.php`, `src/Sources.php`, `src/Article.php` | Transporte HTTP, selección de fuentes, esquema JSON y render de bloques. |
 | `src/Writer.php`, `src/Jobs.php`, `src/Usage.php` | Flujo por etapas, recuperación, persistencia y cálculo de consumo. |
 | `src/Drafts.php`, `src/Images.php` | Entradas, metadatos SEO, taxonomías y archivos de medios de WordPress. |
+| `src/SeoOptimizer/` | Análisis semántico, generación en segundo plano, caché, integración SEO y guardado verificado de metadatos aprobados. |
 | `views/`, `assets/` | Páginas administrativas y controles del navegador. |
 
 El código PHP usa el namespace `CortAIStudio`. La activación crea una tabla con el prefijo de cada sitio para rastrear y recuperar operaciones. Las llamadas a OpenAI pasan por `OpenAI`. Los modelos y los idiomas de contenido se registran en `Settings`. Los módulos nuevos pueden registrarse en `Plugin::boot()` con rutas y permisos propios.

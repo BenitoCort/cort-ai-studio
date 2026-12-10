@@ -18,6 +18,7 @@ final class Plugin
 
         // Page Builder owns its routes, persistence and adapter; the article pipeline is unchanged.
         (new PageBuilder\Module($settings, $api))->register();
+        (new SeoOptimizer\Module($settings, $api))->register();
 
         if (is_admin()) {
             (new Admin($settings, $jobs))->register();

@@ -85,7 +85,7 @@ defined('ABSPATH') || exit;
                         <label for="cort-budget"><?php esc_html_e('Estimated spending limit per generation (USD)', 'cort-ai-studio'); ?></label>
                         <input id="cort-budget" name="settings[budget]" type="number" min="0" max="1000" step="0.000001"
                             value="<?php echo esc_attr((string) $settings['budget']); ?>" aria-describedby="cort-budget-help">
-                        <p id="cort-budget-help" class="description"><?php esc_html_e('Used by Blog Writer and Page Builder before billable stages. Enter 0 to disable this limit.', 'cort-ai-studio'); ?></p>
+                        <p id="cort-budget-help" class="description"><?php esc_html_e('Used by Blog Writer, Page Builder and SEO Optimizer before billable requests. Enter 0 to disable this limit.', 'cort-ai-studio'); ?></p>
                     </div>
                 </div>
             </section>
