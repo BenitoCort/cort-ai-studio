@@ -9,6 +9,7 @@ use CortAIStudio\PageBuilder\DesignQuality;
 use CortAIStudio\PageBuilder\ElementorAdapter;
 use CortAIStudio\PageBuilder\ElementorCapabilities;
 use CortAIStudio\PageBuilder\MediaSelection;
+use CortAIStudio\PageBuilder\ImagePlaceholder;
 
 require __DIR__ . '/visual-fixtures.php';
 
@@ -90,13 +91,17 @@ test('Media relevance, file aliases, explicit reuse and identifiable empty-media
     $picker = new MediaSelection(['original' => $first, 'alias' => $alias]);
     $one = $picker->choose('original', 'cafe atmosphere', 'hero');
     $two = $picker->choose('alias', 'cafe atmosphere', 'content');
-    check($one['id'] && $two['id'] === 0 && $two['placeholder'], 'Two attachment aliases must not reuse the same file.');
+    check($one['id'] && $two === ImagePlaceholder::EMPTY_MEDIA + ['placeholder' => true], 'Two attachment aliases must not reuse the same file.');
     $picker = new MediaSelection(['original' => $first], true);
     check($picker->choose('original', 'cafe', 'hero')['id'] === $picker->choose('original', 'cafe', 'content')['id'], 'Explicit reuse option was ignored.');
     $plan = plan(); $image = widget('image'); $image['image_subject'] = 'An office reception'; $plan['sections'][0]['columns'][0]['widgets'][] = $image;
-    $compiled = visual_compile($plan, [], 'flexbox', direction());
-    $images = array_values(array_filter(flatten($compiled['elements']), static fn(array $n): bool => ($n['widgetType'] ?? '') === 'image'));
-    check($images[0]['settings']['image']['url'] === \Elementor\Utils::get_placeholder_image_src() && str_contains($images[0]['settings']['caption'], 'office reception'), 'Missing media must have an identifiable native placeholder.');
+    foreach (['classic', 'flexbox'] as $layout) {
+        $compiled = visual_compile($plan, [], $layout, direction());
+        $images = array_values(array_filter(flatten($compiled['elements']), static fn(array $n): bool => ($n['widgetType'] ?? '') === 'image'));
+        check($images[0]['settings']['image'] === ImagePlaceholder::EMPTY_MEDIA && str_contains($images[0]['settings']['_title'], 'office reception'), 'Missing media must have an identifiable empty native widget.');
+        $saved = visual_save($compiled['elements'], 'Empty native image · ' . $layout);
+        check(str_contains($saved['html'], 'cort-ai-image-slot') && !str_contains($saved['html'], '<img') && !str_contains($saved['html'], 'office reception'), 'Only the native wrapper should render outside the plugin preview.');
+    }
 });
 
 test('All visual patterns use real native controls; asymmetric proportions work in both layouts', function () use (&$cafeMedia) {

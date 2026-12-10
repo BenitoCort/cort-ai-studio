@@ -67,9 +67,10 @@ final class ClassicWidgets
                 $items = $input['items'] ?? [];
                 if (!is_array($items) || !array_is_list($items) || !$items || count($items) > 8) return self::error();
                 $images = [];
+                $subject = Blueprint::plain($input['image_subject'] ?? '', 180) ?: $text;
                 foreach ($items as $ref) {
                     if (!is_string($ref)) return self::error();
-                    $image = $this->media->choose($ref, Blueprint::plain($input['image_subject'] ?? $text, 180), 'gallery');
+                    $image = $this->media->choose($ref, $subject, 'gallery');
                     unset($image['placeholder']); $images[] = $image;
                 }
                 $put($type === 'gallery' ? 'gallery' : 'wp_gallery', $images, true);
@@ -82,7 +83,7 @@ final class ClassicWidgets
             case 'call-to-action':
                 $put('title', esc_html($text), true); $put('description', esc_html($description), true);
                 $put('button', Blueprint::plain($input['button_text'] ?? '', 100), true); $put('link', ['url' => $link], true);
-                $image = !empty($input['media_ref']) || !empty($input['image_subject']) ? $this->image($input, 'call to action') : ['id' => 0, 'url' => ''];
+                $image = !empty($input['media_ref']) || !empty($input['image_subject']) ? $this->image($input, 'call to action') : ImagePlaceholder::EMPTY_MEDIA;
                 unset($image['placeholder']);
                 if ($image['url'] !== '') { $fg = '#FFFFFF'; $put('overlay_color', 'rgba(16,25,22,0.78)'); $put('overlay_color_hover', 'rgba(16,25,22,0.78)'); }
                 $put('bg_image', $image, true); $put('title_tag', 'h3'); $put('title_color', $fg); $put('description_color', $fg);

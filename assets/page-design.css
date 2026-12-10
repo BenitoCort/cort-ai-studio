@@ -1,4 +1,34 @@
-/* Accessibility guardrails only. All generated visual design remains native Elementor controls. */
+/* Keep the widget's space while it has no image. Filled slots use Elementor's native sizing. */
+.elementor-widget-image.cort-ai-image-slot:not(:has(img)) {
+    inline-size: 100%;
+    aspect-ratio: var(--cort-ai-image-slot-ratio, 3 / 2);
+    max-inline-size: calc(34rem * var(--cort-ai-image-slot-ratio, 3 / 2));
+    margin-inline: auto;
+}
+.cort-ai-image-slot-portrait {
+    --cort-ai-image-slot-ratio: 4 / 5;
+}
+.cort-ai-image-slot-square {
+    --cort-ai-image-slot-ratio: 1;
+}
+.elementor-editor-active .elementor-widget-image.cort-ai-image-slot:not(:has(img)) {
+    outline: 1px dashed #647770;
+    outline-offset: -1px;
+}
+.elementor-widget-image.cort-ai-image-slot[data-cort-ai-image-label]:not(:has(img)) {
+    display: grid;
+    place-items: center;
+    border: 1px dashed #647770;
+    border-radius: 12px;
+    background-color: #eff3f2;
+    color: #273a32;
+    text-align: center;
+}
+.elementor-widget-image.cort-ai-image-slot[data-cort-ai-image-label]:not(:has(img))::before {
+    content: attr(data-cort-ai-image-label);
+    padding: 12px;
+    font-size: 14px;
+}
 .cort-ai-designed .elementor-button:focus-visible {
     outline: 3px solid #17211e;
     outline-offset: 4px;

@@ -50,7 +50,7 @@ Use card_title for compact H3 card headings. For centered/background/overlay/CTA
 
 Use registered classic Icon List, Accordion/Toggle, Tabs, Counter, galleries, CTA, Flip Box, Animated Headline, Slides and Form when appropriate for the content and selected design direction. Availability depends on actual control contracts regardless of whether the provider is PRO Elements, Elementor Core, another compatible provider or Elementor Pro. Never emit Atomic props, components or V4 structures. entries contains bounded item title/text/icon/button_text/link/media_ref/image_subject values. Use items only for gallery/carousel media references. Use counter_value/prefix/suffix only for confirmed numbers, never fabricated statistics. Empty unused lists/strings and zero unused counter_value are required by the schema. Motion-free styles need static headings/cards instead of animated headlines/flip boxes. Slides must not autoplay. A new hero still needs exactly one H1; use a separate heading group if a composite widget cannot provide it. Forms contain only form_fields (label,type,placeholder,required) and button_text: delivery, storage and external integrations must be configured manually in Elementor; never generate recipients, actions, secrets or executable fields.
 
-For images, write an image_subject describing the intended subject for EACH image or background, and select DISTINCT relevant references from metadata (hero atmosphere, about scene, distinct products, etc.). Never reuse a photo across unrelated components unless allow_image_reuse is true. Do not assign a photo just to fill space; missing images become labeled native placeholders. Do not invent URLs. Only request generated image plans that are referenced by a widget or background. Gallery items are media references. Image treatment is landscape/portrait/square/natural. Section anchors are optional unique HTML IDs (letters/digits/hyphens), and fragment button links must match their anchors. There is no universal fixed homepage template; follow this business and brief.
+Plan image placements wherever they contribute to the layout, including when no media or generation slots are available. Write an image_subject describing each intended photo, and choose distinct relevant references from metadata when available. Leave media_ref empty for an unassigned placement to preserve an editable Image widget. Never reuse a photo across unrelated components unless allow_image_reuse is true. Only request generated image plans for authorized references used by a widget or background. Gallery items are media references; use entries with distinct image_subject values for unassigned gallery photos. Image treatment is landscape/portrait/square/natural. Section anchors are optional unique HTML IDs (letters/digits/hyphens), and fragment button links must match their anchors. There is no universal fixed homepage template; follow this business and brief.
 PROMPT,
             'input' => wp_json_encode([
                 'operation' => $options['operation'], 'brief' => $options['instructions'],
@@ -146,6 +146,7 @@ PROMPT,
         $elements = $original;
         $details = [];
         $quality = null;
+        $image_placeholders = null;
         if (in_array($op, ['create', 'add'], true)) {
             if (!empty($plan['updates']) || empty($plan['sections']) || count($plan['sections']) > ($op === 'add' ? 1 : 12)) return $this->invalid();
             $new = [];
@@ -158,6 +159,7 @@ PROMPT,
                 $new[] = $compiled;
                 $details[] = ['action' => 'add', 'element' => $compiled['id'], 'label' => $compiled['settings']['_title']];
             }
+            $image_placeholders = ImagePlaceholder::summarize($new);
             if ($composer) {
                 $quality = (new DesignQuality())->review($new, $composer->report(), $op, $op === 'add' ? $original : []);
                 if (is_wp_error($quality)) return $quality;
@@ -190,7 +192,7 @@ PROMPT,
             }
         }
         if (ElementorAdapter::hash($elements) === ElementorAdapter::hash($original)) return ElementorAdapter::error('unchanged', __('The proposal does not change the page.', 'cort-ai-studio'));
-        return ['elements' => array_values($elements), 'changes' => $details, 'design_quality' => $quality];
+        return ['elements' => array_values($elements), 'changes' => $details, 'design_quality' => $quality, 'image_placeholders' => $image_placeholders];
     }
 
     private function section(mixed $input, array $media, array $design, string $layout): array|WP_Error
@@ -240,6 +242,10 @@ PROMPT,
             'icon' => ['selected_icon' => ['value' => 'fas fa-' . (in_array($input['icon'] ?? '', self::ICONS, true) ? $input['icon'] : 'star'), 'library' => 'fa-solid']],
         };
         if ($type === 'image' && $settings['image'] === false) return $this->invalid();
+        if ($type === 'image' && empty($settings['image']['url'])) {
+            $settings['image'] = ImagePlaceholder::EMPTY_MEDIA;
+            $settings += ImagePlaceholder::settings(self::plain($input['image_subject'] ?? $text, 120));
+        }
         if ($url !== '' && in_array($type, ['heading', 'button', 'image'], true)) {
             if ($type === 'image') $settings['link_to'] = 'custom';
             $settings['link'] = ['url' => $url, 'is_external' => '', 'nofollow' => ''];
@@ -305,7 +311,7 @@ PROMPT,
     private function image(mixed $ref, array $media): array|false
     {
         if (!is_string($ref)) return false;
-        if ($ref === '') return ['id' => 0, 'url' => ''];
+        if ($ref === '') return ImagePlaceholder::EMPTY_MEDIA;
         return $media[$ref]['image'] ?? false;
     }
 

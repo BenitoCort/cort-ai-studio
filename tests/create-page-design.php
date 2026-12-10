@@ -2,6 +2,7 @@
 namespace CortAIStudioTests;
 
 use CortAIStudio\PageBuilder\CreatePagePlan;
+use CortAIStudio\PageBuilder\ImagePlaceholder;
 use CortAIStudio\PageBuilder\Models;
 
 if (PHP_SAPI !== 'cli' || !defined('CORT_AI_PB_TEST_INSTALLATION') || CORT_AI_PB_TEST_INSTALLATION !== true || !function_exists(__NAMESPACE__ . '\\test')) exit;
@@ -47,7 +48,7 @@ test('Real estate design saves an editorial introduction, distinct services, ben
     $memberId = design_fixture_media('Alex Rivera', 'Portrait of consultant Alex Rivera');
     $otherMemberId = design_fixture_media('Sam Reyes', 'Portrait of route coordinator Sam Reyes');
     $visitId = usable(wp_insert_post([
-        'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Schedule a property visit',
+        'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Schedule a property visit', 'menu_order' => -1000,
         'post_name' => 'schedule-property-visit', 'post_content' => 'Choose a time and neighborhood for a Cauce property visit.',
     ], true));
     $visitLink = get_permalink($visitId);
@@ -166,7 +167,10 @@ test('Bicycle workshop uses a distinct Bold composition and keeps editing after 
     check($row['usage']['images'] === 0 && !empty($row['warnings']), 'The failed image was charged as a successful image or silently dropped.');
     $snapshot = usable($adapter->snapshot($row['preview_id']));
     $html = usable($adapter->render($row['preview_id']));
-    check(str_contains($html, 'Mechanic adjusting a bicycle on a workshop stand') && str_contains($html, 'Close-up of hands checking a bicycle brake lever'), 'The real photo or the identifiable editable placeholder was lost.');
+    check(str_contains($html, 'Mechanic adjusting a bicycle on a workshop stand') && !str_contains($html, 'Close-up of hands checking a bicycle brake lever'), 'The selected photo did not render or a pending caption was published.');
+    $images = array_values(array_filter(flatten($snapshot['elements']), static fn(array $node): bool => ($node['widgetType'] ?? '') === 'image'));
+    check($row['image_placeholders']['count'] === 1 && $images[1]['settings']['image'] === ImagePlaceholder::EMPTY_MEDIA
+        && str_contains($images[1]['settings']['_title'], 'checking a bicycle brake lever'), 'A failed image needs a native empty widget with an editor title.');
     check(str_contains($html, 'href="#workshop-services"') && str_contains($html, 'Leave with a practical list'), 'The image failure lost content or a CTA.');
     $lead = design_fixture_lead($snapshot);
     check(($lead['typography_font_size']['size'] ?? 0) >= 68, 'Bold did not affect the editable display size.');

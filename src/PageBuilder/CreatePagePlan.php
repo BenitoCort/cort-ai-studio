@@ -52,7 +52,9 @@ Create an original, editable Elementor page. Return one structured JSON plan wit
 
 Use 1–12 ordered sections. Give each a distinct purpose, visible title, meaningful copy, visual pattern, background, and relevant action when supported by the brief. Use h1 for the first section and h2 for subsequent section titles. Nested component headings are h3/h4. An eyebrow is a short label, not a heading level. Include every explicitly requested section. For Our Story or similar, write real narrative copy from the available facts. If essential facts are missing, write what is supported and give specific editorial requests in missing_information, in the page language. When no useful copy is possible, keep the requested title and state the exact missing facts for the editor. Never replace a requested section with an empty layout or generic claims.
 
-Choose patterns to communicate the brief. A brand story can pair a text-led hero with editorial photos on alternating sides and plenty of breathing room. A services page can introduce the offer in a cover or split hero, present services as icon cards, explain how it works with numbered steps, and close with a contrasting CTA band. Use hero_split and editorial with one inline photo, media_side and split_ratio. Use hero_cover with photo_overlay and a suitable photo or authorized image slot. Use hero_centered and content for text-led briefs. cards, features and steps use items (2–8) with short titles and useful text; choose 2–4 grid columns. Include one relevant icon or photo per item when it helps. Steps are numbered automatically. Use item_style to vary surfaces. cta_band arranges the copy and action together, using dark or accent when appropriate. Use components for standalone copy or supported widgets such as an accordion, gallery or form. Avoid duplicating section headings, images or CTAs inside components.
+Choose patterns to communicate the brief. A brand story can pair a text-led hero with editorial photos on alternating sides and plenty of breathing room. A services page can introduce the offer in a cover or split hero, present services as cards with relevant photos or icons, explain how it works with numbered steps, and close with a contrasting CTA band. Use hero_split and editorial with one inline photo, media_side and split_ratio. Use hero_cover with photo_overlay when a full-width photo suits the design. Use hero_centered and content for text-led briefs. cards, features and steps use items (2–8) with short titles and useful text; choose 2–4 grid columns. Include a relevant icon or photo per item when it helps. Steps are numbered automatically. Use item_style to vary surfaces. cta_band arranges the copy and action together, using dark or accent when appropriate. Use components for standalone copy or supported widgets such as an accordion, gallery or form. Avoid duplicating section headings, images or CTAs inside components.
+
+Decide where photos improve the composition before choosing media, even when available_media and requested_image_slots are both empty. For each intended photo put a specific image_subject and image_treatment on the section, card, or image component. Leave media_ref empty for an unassigned photo so Elementor can provide an empty, editable Image widget in that position. Use explicit image components or gallery entries with image_subject for distinct unassigned photos. Leave both media_ref and image_subject empty for areas that do not need a photo. Use requested_image_slots only to order new AI images and return images=[] when no generated reference is used.
 
 Set an explicit mobile alignment and tablet stack/two_columns option for split layouts. Body copy should generally align left. Use compact, standard or spacious section padding and vary the rhythm purposefully. Keep headlines and important actions visible on load. entrance=secondary permits a few soft fades on secondary unlinked imagery/icons; choose none when motion is disabled. Use only the supplied capabilities and widget briefs, including those registered by PRO Elements. Forms require manual submission setup. Never generate recipients or actions.
 
@@ -63,9 +65,9 @@ PROMPT
             . ($modern ? "\n\n" . <<<'PROMPT'
 Resolve visual_style to the style selected in the form. When the selection is auto, choose a concrete style from style_directions based on the business, brand, audience and brief. Use that direction across the full page. Use configured kit colors and fonts as the brand base. Consider the opening and closing sections together, and vary the rhythm between adjacent sections with distinct structure, widths, background treatments, spacing and image placements. Consecutive grids should be reserved for content that genuinely needs comparison.
 
-Choose from the available editorial compositions. editorial_columns places the heading in one column and the introductory text and details in the other. image_feature pairs one large inline photo with editorial copy, details and an optional action. service_showcase gives each service a heading, brief description and, when available, a relevant image and destination. benefits_list pairs an editorial introduction with a list of benefits separated by rules. timeline and process_alternating organize confirmed steps with a distinct reading sequence. team uses actual names supplied in the brief or profile, with an optional role in detail, confirmed bio and relevant portrait. Request missing team facts in missing_information. Use featured_first only for a grid with a real lead item. Reserve cta_band for a full-width, visually distinct action.
+Choose from the available editorial compositions. editorial_columns places the heading in one column and the introductory text and details in the other. image_feature pairs one large inline photo with editorial copy, details and an optional action. service_showcase gives each service a heading, brief description, a relevant photo when it helps distinguish the service, and a destination when confirmed. benefits_list pairs an editorial introduction with a list of benefits separated by rules. timeline and process_alternating organize confirmed steps with a distinct reading sequence. team uses actual names supplied in the brief or profile, with an optional role in detail, confirmed bio and relevant portrait. Request missing team facts in missing_information. Use featured_first only for a grid with a real lead item. Reserve cta_band for a full-width, visually distinct action.
 
-Give each action a contextual label, such as View available properties, Explore the leasing service, or Book a consultation. Use the best matching confirmed destination. For actions that need a destination even when none is available, return the label and an empty link so the editor can assign it. An optional component that is unavailable should become native copy or another available component. Use supplied media whose descriptions match the planned placement. Prefer a composition without photos when the brief provides neither relevant media nor permission to generate it, unless a photo is explicitly requested. Write descriptive alt for generated photos and use descriptive subjects for inline media and replacement placeholders.
+Give each action a contextual label, such as View available properties, Explore the leasing service, or Book a consultation. Use the best matching confirmed destination. For actions that need a destination even when none is available, return the label and an empty link so the editor can assign it. An optional widget that is unavailable should become native copy or another available component. Match supplied media to the planned placements and write descriptive alt for generated photos.
 PROMPT
             : ''),
             'input' => wp_json_encode([
@@ -183,6 +185,9 @@ PROMPT
             $grid = in_array($pattern, self::GRIDS, true);
             $split = in_array($pattern, self::SPLITS, true);
             $stack = in_array($pattern, self::STACKS, true);
+            $section_photo = $media['media_ref'] !== '' || $media['image_subject'] !== '';
+            $inline_photo = $section_photo && !$split && $pattern !== 'hero_cover' && in_array('image', $widgets, true)
+                ? ['type' => 'image'] + $media : null;
             if ((($grid || $stack) && (count($items) < ($pattern === 'team' ? 1 : 2) || $components)) || (!$grid && !$stack && $items)) return $this->invalid();
             $intro = Blueprint::plain($section['intro'] ?? '', 1500);
             $eyebrow = Blueprint::plain($section['eyebrow'] ?? '', 100);
@@ -216,12 +221,13 @@ PROMPT
                 $content[] = $component;
             }
             if ($intro === '' && !$items && !$content && $missing) $intro = implode("\n", $missing);
-            if ($intro === '' && !$items && !$content && !$cta && !(($split || $pattern === 'hero_cover') && ($media['media_ref'] || $media['image_subject']))) return $this->invalid();
+            if ($intro === '' && !$items && !$content && !$cta && !$section_photo) return $this->invalid();
 
             $heading = [];
             if ($eyebrow !== '') $heading[] = ['type' => 'heading', 'text' => $eyebrow, 'role' => 'eyebrow'];
             $heading[] = ['type' => 'heading', 'text' => $title, 'role' => $level === 'h1' ? 'display' : 'title', 'heading_tag' => $level];
             $copy = $intro !== '' ? [['type' => 'text-editor', 'text' => $intro, 'role' => 'body']] : [];
+            if ($inline_photo && !$grid) $copy[] = $inline_photo;
             $columns = [];
             if ($stack) $columns[] = ['widgets' => [...$heading, ...$copy, ...($cta ? [$cta] : [])], 'surface' => 'none'];
             if ($grid || $stack) {
@@ -234,7 +240,7 @@ PROMPT
                     $parts = [];
                     $numbered = in_array($pattern, ['steps', 'timeline', 'process_alternating'], true);
                     if ($numbered) $parts[] = ['type' => 'heading', 'text' => sprintf('%02d', $i + 1), 'role' => 'eyebrow'];
-                    if (!in_array($pattern, ['steps', 'timeline'], true) && ($photo['media_ref'] || $photo['image_subject']) && in_array('image', $widgets, true)) {
+                    if (($photo['media_ref'] || $photo['image_subject']) && in_array('image', $widgets, true)) {
                         if ($pattern === 'team') $photo['image_treatment'] = 'portrait';
                         $parts[] = ['type' => 'image'] + $photo;
                     } elseif (!$numbered && in_array($item['icon'] ?? '', Blueprint::ICONS, true) && in_array('icon', $widgets, true)) {
@@ -262,7 +268,7 @@ PROMPT
                 }
             }
             $sections[] = ['label' => $label, 'pattern' => $pattern, 'tone' => $tone, 'anchor' => $section['anchor'],
-                'title' => $grid ? $title : '', 'intro' => $grid ? $intro : '', 'eyebrow' => $grid ? $eyebrow : '',
+                'title' => $grid ? $title : '', 'intro' => $grid ? $intro : '', 'eyebrow' => $grid ? $eyebrow : '', 'header_image' => $grid ? $inline_photo : null,
                 'background_style' => $background, 'layout' => $layout, 'columns' => $columns, 'footer' => $grid && $cta ? [$cta] : [],
                 'heading_align' => $layout['align']] + ($pattern === 'hero_cover' ? $media : []);
             $outline[] = ['name' => $label, 'purpose' => $purpose, 'pattern' => $pattern, 'missing_information' => $missing];

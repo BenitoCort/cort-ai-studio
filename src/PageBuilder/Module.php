@@ -15,7 +15,7 @@ final class Module
     private ElementorAdapter $adapter;
     private Service $service;
     private string $screen = '';
-    private bool $preview_rendered = false;
+    private ?array $rendered_preview = null;
 
     public function __construct(private Settings $settings, OpenAI $api)
     {
@@ -38,6 +38,7 @@ final class Module
         add_action('wp_enqueue_scripts', [$this, 'frontend_assets']);
         add_action('elementor_pro/forms/validation', [DraftForm::class, 'validate'], 10, 2);
         add_filter('elementor/widget/render_content', [ImageAlternative::class, 'render'], 10, 2);
+        add_filter('elementor/frontend/widget/should_render', [ImagePlaceholder::class, 'keep_wrapper'], 10, 2);
     }
 
     public static function can_edit(): bool
@@ -116,7 +117,9 @@ final class Module
     {
         $id = get_queried_object_id();
         $data = $id ? get_post_meta($id, '_elementor_data', true) : '';
-        if (is_string($data) && str_contains($data, 'cort-ai-designed')) wp_enqueue_style('cort-ai-page-design', plugins_url('assets/page-design.css', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION);
+        if (is_string($data) && (str_contains($data, 'cort-ai-designed') || str_contains($data, ImagePlaceholder::CSS_CLASS))) {
+            wp_enqueue_style('cort-ai-page-design', plugins_url('assets/page-design.css', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION);
+        }
     }
 
     public function page(): void
@@ -151,21 +154,33 @@ final class Module
 
     public function observe_preview(string $content): string
     {
+        if (!is_preview() || !self::can_edit()) return $content;
         $id = get_queried_object_id();
-        if (get_post_meta($id, '_cort_ai_pb_preview', true) && str_contains($content, 'data-elementor-id="' . $id . '"')) $this->preview_rendered = true;
-        return $content;
+        if (!str_contains($content, 'data-elementor-id="' . $id . '"') || !current_user_can('edit_post', $id)) return $content;
+
+        $operation = (int) get_post_meta($id, '_cort_ai_pb_preview', true);
+        $nonce = $_GET['cort_ai_pb_nonce'] ?? '';
+        if (!$operation || !is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'cort_ai_pb_preview_' . $operation)) return $content;
+        $row = $this->repository->find($operation);
+        if (!$row || $row['preview_id'] !== $id || $row['status'] !== 'preview'
+            || ($row['user_id'] !== get_current_user_id() && !current_user_can('manage_options'))
+            || ($row['page_id'] && !current_user_can('edit_post', $row['page_id']))) return $content;
+
+        $this->rendered_preview = ['id' => $operation, 'hash' => $row['state']['preview_hash'] ?? ''];
+        if (empty($row['state']['image_placeholders']['count'])) return $content;
+
+        // Decorate the final preview response, outside Elementor's saved and cached widget output.
+        $tags = new \WP_HTML_Tag_Processor($content);
+        while ($tags->next_tag(['class_name' => ImagePlaceholder::CSS_CLASS])) {
+            $tags->set_attribute('data-cort-ai-image-label', __('Choose an image in Elementor', 'cort-ai-studio'));
+        }
+        return $tags->get_updated_html();
     }
 
     public function preview_loaded(): void
     {
-        if (!$this->preview_rendered || !self::can_edit() || !is_preview()) return;
-        $id = get_queried_object_id();
-        $operation = (int) get_post_meta($id, '_cort_ai_pb_preview', true);
-        $nonce = $_GET['cort_ai_pb_nonce'] ?? '';
-        if (!$operation || !is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'cort_ai_pb_preview_' . $operation) || !current_user_can('edit_post', $id)) return;
-        $row = $this->repository->find($operation);
-        if (!$row || $row['preview_id'] !== $id) return;
-        $hash = $row['state']['preview_hash'] ?? '';
+        if (!$this->rendered_preview) return;
+        ['id' => $operation, 'hash' => $hash] = $this->rendered_preview;
         if (!$hash || !$this->service->mark_reviewed($operation, $hash)) return;
         echo '<script>window.parent.postMessage(' . wp_json_encode(['type' => 'cort-ai-pb-preview', 'id' => $operation, 'hash' => $hash], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ', window.location.origin);</script>';
     }

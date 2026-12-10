@@ -46,7 +46,6 @@ final class VisualCompiler
                 array_pop($columns);
                 $this->warnings[] = __('A split composition keeps its editable copy because the native Image widget is unavailable.', 'cort-ai-studio');
             }
-            $this->patterns[] = $pattern;
             $palette = $this->direction['palette'];
             $bg = match ($tone) { 'surface' => $palette['surface'], 'dark' => $palette['dark'], 'accent' => $palette['accent'], default => $palette['background'] };
             $fg = match ($tone) { 'dark' => $palette['on_dark'], 'accent' => $palette['accent_ink'], default => $palette['ink'] };
@@ -57,12 +56,6 @@ final class VisualCompiler
             if (!$this->create_plan && $title === '' && in_array($pattern, ['features', 'cards', 'gallery', 'highlight', 'cta', 'centered', 'background', 'overlay'], true)) $title = $label;
             $rootType = $this->layout === 'flexbox' ? 'container' : 'section';
             $root = ['_title' => $label];
-            $classes = 'cort-ai-designed cort-ai-pattern-' . $pattern;
-            if ($this->create_plan && ($section['background_style'] === 'gradient' || ($hero && $pattern === 'hero_cover'))) {
-                // Elementor's native lazy loader also hides CSS gradients until intersection.
-                $classes .= ' e-no-lazyload';
-            }
-            $this->put($root, $rootType, 'css_classes', $classes, true);
             if ($this->create_plan) $this->put($root, $rootType, 'html_tag', 'section');
             $anchor = $section['anchor'] ?? '';
             if ($anchor !== '') {
@@ -84,11 +77,13 @@ final class VisualCompiler
             $this->responsive($root, $rootType, 'padding', [self::edges($pad, 28), self::edges((int) round($pad * .75), 24), self::edges((int) round($pad * .55), 20)], true);
             $this->responsive($root, $rootType, 'margin', [self::edges(0), self::edges(0), self::edges(0)]);
             $ref = is_string($section['media_ref'] ?? null) ? $section['media_ref'] : '';
-            if ($pattern === 'hero_cover' || (!$this->create_plan && (in_array($pattern, ['background', 'overlay'], true) || $ref !== ''))) {
+            $subject = Blueprint::plain($section['image_subject'] ?? '', 180) ?: ($planned['image_subject'] ?? '');
+            if ($pattern === 'hero_cover' || (!$this->create_plan && ($ref !== '' || ($subject !== '' && in_array($pattern, ['background', 'overlay'], true))))) {
+                $role = $hero ? 'hero' : 'background';
                 $image = !$this->create_plan || $this->effects['photo_overlay']
-                    ? $this->media->choose($ref, $section['image_subject'] ?? $planned['image_subject'] ?? $label, $hero ? 'hero' : 'background', !$this->create_plan)
+                    ? $this->media->choose($ref, $subject, $role, true)
                     : null;
-                if ($image && (!$this->create_plan || !$image['placeholder'])) {
+                if ($image && !$image['placeholder']) {
                     unset($image['placeholder']);
                     $overlay = '#101916';
                     if ($this->style && DesignDirection::contrast('#FFFFFF', $this->mix($palette['dark'], '#FFFFFF', .24)) >= 4.5) {
@@ -97,6 +92,19 @@ final class VisualCompiler
                     $this->photo_background($root, $rootType, $image, $overlay);
                     $fg = '#FFFFFF';
                     $bg = $overlay;
+                } elseif ($this->caps->status('image')['authoring']) {
+                    $widget = ['type' => 'image', 'media_ref' => $ref, 'image_subject' => $subject,
+                        'image_treatment' => $section['image_treatment'] ?? 'landscape', 'image_role' => $role];
+                    if ($pattern === 'hero_cover') {
+                        $pattern = 'hero_split';
+                        $split = true;
+                        $columns[] = ['widgets' => [$widget], 'surface' => 'none'];
+                    } else {
+                        if (!is_array($columns[0]['widgets'] ?? null)) return $this->error();
+                        array_unshift($columns[0]['widgets'], $widget);
+                    }
+
+                    $this->warnings[] = sprintf(__('“%s” uses an editable inline Image widget for its planned background photo.', 'cort-ai-studio'), $label);
                 } else {
                     $this->warnings[] = sprintf(__('“%s” uses a solid background. Its photo or overlay controls were unavailable.', 'cort-ai-studio'), $label);
                 }
@@ -109,6 +117,13 @@ final class VisualCompiler
                 $this->put($root, $rootType, 'background_color_b', $tone === 'light' ? $palette['surface'] : $bg, true);
                 $this->put($root, $rootType, 'background_gradient_angle', self::slider(135, 'deg'));
             }
+            $this->patterns[] = $pattern;
+            $classes = 'cort-ai-designed cort-ai-pattern-' . $pattern;
+            if ($this->create_plan && ($section['background_style'] === 'gradient' || ($hero && $pattern === 'hero_cover'))) {
+                // Elementor's native lazy loader also hides CSS gradients until intersection.
+                $classes .= ' e-no-lazyload';
+            }
+            $this->put($root, $rootType, 'css_classes', $classes, true);
             if ($this->create_plan && DesignDirection::contrast($fg, $bg) < 4.5) $fg = $this->readable($bg);
             $header = [];
             $align = in_array($section['heading_align'] ?? '', ['left', 'center', 'right'], true) ? $section['heading_align'] : (in_array($pattern, ['centered', 'background', 'overlay', 'cta'], true) ? 'center' : 'left');
@@ -117,6 +132,9 @@ final class VisualCompiler
             if ($eyebrow !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $eyebrow, 'role' => 'eyebrow', 'heading_tag' => 'h3'] + $alignment, $fg, $bg, $hero, $index);
             if ($title !== '') $header[] = $this->widget(['type' => 'heading', 'text' => $title, 'role' => $hero ? 'display' : 'title', 'heading_tag' => $hero ? 'h1' : 'h2'] + $alignment, $fg, $bg, $hero, $index);
             if ($intro !== '') $header[] = $this->widget(['type' => 'text-editor', 'text' => $intro, 'role' => 'body'] + $alignment, $fg, $bg, false, $index);
+            if ($this->create_plan && !empty($section['header_image']) && $this->caps->status('image')['authoring']) {
+                $header[] = $this->widget($section['header_image'] + $alignment, $fg, $bg, $hero, $index);
+            }
             $footer = [];
             foreach ($section['footer'] ?? [] as $action) {
                 $footer[] = $this->widget($action + ['align' => $align, 'mobile_align' => $geometry['mobile_align']], $fg, $bg, $hero, $index);
@@ -263,15 +281,21 @@ final class VisualCompiler
                 $this->shadow($settings, $scope, 'box_shadow', 18, 42, .09);
                 $this->shadow($settings, $scope, 'box_shadow_hover', 24, 54, .16);
                 if ($surface === 'image-overlay') {
-                    $image = $this->media->choose((string) ($column['media_ref'] ?? ''), (string) ($column['image_subject'] ?? ''), 'card background');
-                    unset($image['placeholder']);
-                    $this->put($settings, $scope, 'background_image', $image, true);
-                    $this->put($settings, $scope, 'background_size', 'cover');
-                    $this->put($settings, $scope, 'background_overlay_background', 'classic');
-                    $this->put($settings, $scope, 'background_overlay_color', '#101916');
-                    $this->put($settings, $scope, 'background_overlay_opacity', self::slider(.78));
-                    $fg = '#FFFFFF';
-                    $bg = '#101916';
+                    $ref = (string) ($column['media_ref'] ?? '');
+                    $subject = (string) ($column['image_subject'] ?? '');
+                    $image = $this->media->choose($ref, $subject, 'card background', true);
+                    if (!$image['placeholder']) {
+                        unset($image['placeholder']);
+                        $this->put($settings, $scope, 'background_image', $image, true);
+                        $this->put($settings, $scope, 'background_size', 'cover');
+                        $this->put($settings, $scope, 'background_overlay_background', 'classic');
+                        $this->put($settings, $scope, 'background_overlay_color', '#101916');
+                        $this->put($settings, $scope, 'background_overlay_opacity', self::slider(.78));
+                        $fg = '#FFFFFF';
+                        $bg = '#101916';
+                    } elseif ($this->caps->status('image')['authoring']) {
+                        array_unshift($column['widgets'], ['type' => 'image', 'media_ref' => $ref, 'image_subject' => $subject, 'image_role' => 'card background']);
+                    }
                 }
                 if ($this->direction['motion'] === 'subtle') $this->hover($settings, $scope, 'lift');
             } else $this->put($settings, $scope, 'padding', self::edges(0));
@@ -494,28 +518,55 @@ final class VisualCompiler
         $fallback = !$status['authoring'] || ($this->direction['motion'] === 'none' && in_array($type, ['animated-headline', 'flip-box'], true));
         $entries = ClassicWidgets::entries($input);
         if (is_wp_error($entries)) return $entries;
-        if (in_array($type, ['gallery', 'image-gallery'], true) && (!is_array($input['items'] ?? null) || !array_is_list($input['items']) || !$input['items'] || count($input['items']) > 8 || count(array_filter($input['items'], 'is_string')) !== count($input['items']))) return $this->error();
-        if ($type === 'slides' && !$this->caps->field($type, 'slides', 'background_image')) foreach ($entries as $entry) if ($entry['media_ref'] !== '' || $entry['image_subject'] !== '') $fallback = true;
-        if (in_array($type, ['gallery', 'image-gallery'], true) && $status['authoring']) {
-            // Native galleries require attachment IDs. A dry-run selector leaves the real assignments untouched.
-            $picker = clone $this->media;
-            foreach ($input['items'] ?? [] as $ref) {
-                if (!is_string($ref)) return $this->error();
-                if ($picker->choose($ref, Blueprint::plain($input['image_subject'] ?? $input['text'] ?? '', 180), 'gallery')['placeholder']) $fallback = true;
+        $photo = ['media_ref' => Blueprint::plain($input['media_ref'] ?? '', 100),
+            'image_subject' => Blueprint::plain($input['image_subject'] ?? '', 180)];
+        $photo_role = 'content';
+        if (in_array($type, ['gallery', 'image-gallery', 'image-carousel'], true)) {
+            $photo_role = 'gallery';
+            $photos = array_values(array_filter($entries, [self::class, 'has_photo']));
+            $refs = $input['items'] ?? [];
+            if (!is_array($refs) || !array_is_list($refs) || count($refs) > 8 || count(array_filter($refs, 'is_string')) !== count($refs)) return $this->error();
+            if ($refs) {
+                $subject = $photo['image_subject'] ?: Blueprint::plain($input['text'] ?? '', 180);
+                $entries = array_map(static fn(string $ref): array => ['media_ref' => $ref, 'image_subject' => $subject], $refs);
+                foreach ($photos as $placement) {
+                    if ($placement['media_ref'] === '' || !in_array($placement['media_ref'], $refs, true)) $entries[] = $placement;
+                }
+                if (count($entries) > 8) return $this->error();
+                $only_refs = count($entries) === count($refs);
+                $missing = $this->missing_photos($entries, $photo_role);
+                $fallback = $fallback || $missing || !$only_refs;
+                if (!$missing && $only_refs && $fallback && $type !== 'image-carousel' && $this->caps->status('image-carousel')['authoring']) {
+                    $this->warnings[] = __('The gallery uses the available native Image Carousel widget.', 'cort-ai-studio');
+                    return [array_replace($input, ['type' => 'image-carousel'])];
+                }
+            } else {
+                $entries = $photos ?: [$photo];
+                $fallback = true;
             }
+        } elseif ($type === 'slides') {
+            $photo_role = 'slide';
+            $photos = array_filter($entries, [self::class, 'has_photo']);
+            if ($photos) $fallback = $fallback || !$this->caps->field($type, 'slides', 'background_image') || $this->missing_photos($photos, $photo_role);
+        } elseif ($type === 'image-box' || ($type === 'call-to-action' && self::has_photo($photo))) {
+            $photo_role = $type === 'image-box' ? 'content' : 'call to action';
+            $fallback = $fallback || $this->missing_photos([$photo], $photo_role);
+        } elseif ($type === 'flip-box' && (self::has_photo($photo) || array_filter($entries, [self::class, 'has_photo']))) {
+            $fallback = true;
         }
         if (!$fallback) return [$input];
         if (!isset(WidgetContracts::fallbacks()[$type])) return Support::error('widget_capability', sprintf(__('Widget %1$s cannot be generated: %2$s Configure a compatible component in Elementor.', 'cort-ai-studio'), $type, $status['reason']));
         $this->warnings[] = sprintf(__('Widget %1$s uses an editable classic alternative (%2$s): native controls, media or the selected motion style require it.', 'cort-ai-studio'), $type, WidgetContracts::fallbacks()[$type]);
         if ($type === 'animated-headline') return [array_replace($input, ['type' => 'heading'])];
-        if (in_array($type, ['gallery', 'image-gallery'], true)) {
-            if (in_array('image-carousel', $this->caps->widgets(), true)) return [array_replace($input, ['type' => 'image-carousel'])];
-            $entries = array_map(static fn(string $ref): array => ['media_ref' => $ref, 'image_subject' => Blueprint::plain($input['image_subject'] ?? '', 180), 'title' => '', 'text' => '', 'button_text' => '', 'link' => ''], $input['items'] ?? []);
-        } elseif (in_array($type, ['call-to-action', 'flip-box'], true)) {
-            $entries = array_merge([['title' => Blueprint::plain($input['text'] ?? '', 180), 'text' => Blueprint::plain($input['description'] ?? '', 3500), 'button_text' => '', 'link' => '', 'media_ref' => Blueprint::plain($input['media_ref'] ?? '', 100), 'image_subject' => Blueprint::plain($input['image_subject'] ?? '', 180)]], $type === 'flip-box' ? array_slice($entries, 0, 1) : []);
-            $entries[count($entries) - 1]['button_text'] = Blueprint::plain($input['button_text'] ?? '', 100);
-            $entries[count($entries) - 1]['link'] = Blueprint::url($input['link'] ?? '');
-            if ($entries[count($entries) - 1]['link'] === false) return $this->error();
+        if (in_array($type, ['image-box', 'call-to-action', 'flip-box'], true)) {
+            $entries = [
+                $photo + ['title' => Blueprint::plain($input['text'] ?? '', 180), 'text' => Blueprint::plain($input['description'] ?? '', 3500)],
+                ...($type === 'flip-box' ? array_slice($entries, 0, 1) : []),
+            ];
+            $last = count($entries) - 1;
+            if ($type !== 'image-box') $entries[$last]['button_text'] = Blueprint::plain($input['button_text'] ?? '', 100);
+            $entries[$last]['link'] = Blueprint::url($input['link'] ?? '');
+            if ($entries[$last]['link'] === false) return $this->error();
         } elseif ($type === 'counter') {
             $value = $input['counter_value'] ?? null;
             if (!is_int($value) || $value < 0 || $value > 10000000) return $this->error();
@@ -523,14 +574,37 @@ final class VisualCompiler
         }
         if (!$entries) return $this->error();
         $out = [];
+        $use_image = $this->caps->status('image')['authoring'];
         foreach ($entries as $entry) {
-            $base = ['link' => '', 'heading_tag' => 'h3', 'role' => 'card_title', 'align' => $input['align'] ?? 'left', 'animation' => 'none'];
-            if (!empty($entry['media_ref']) || !empty($entry['image_subject'])) $out[] = $base + ['type' => 'image', 'text' => '', 'media_ref' => $entry['media_ref'], 'image_subject' => $entry['image_subject']];
+            $base = array_intersect_key($input, array_flip(['align', 'tablet_align', 'mobile_align']))
+                + ['link' => '', 'heading_tag' => 'h3', 'role' => 'card_title', 'animation' => 'none'];
+            if ($use_image && ($type === 'image-box' || $photo_role === 'gallery' || self::has_photo($entry))) {
+                $out[] = array_replace($base, [
+                    'type' => 'image', 'media_ref' => $entry['media_ref'], 'image_subject' => $entry['image_subject'], 'image_role' => $photo_role,
+                    'image_treatment' => $input['image_treatment'] ?? 'landscape', 'image_context' => $input['image_context'] ?? '',
+                    'link' => $type === 'image-box' ? $entry['link'] : '',
+                ]);
+            }
             if (($entry['title'] ?? '') !== '') $out[] = array_replace($base, ['type' => 'heading', 'text' => $entry['title'], 'link' => $entry['link'] ?? '']);
             if (($entry['text'] ?? '') !== '') $out[] = array_replace($base, ['type' => 'text-editor', 'text' => $entry['text'], 'role' => 'body']);
             if (($entry['button_text'] ?? '') !== '') $out[] = array_replace($base, ['type' => 'button', 'text' => $entry['button_text'], 'link' => $entry['link'], 'role' => 'primary_button']);
         }
         return $out ?: $this->error();
+    }
+
+    private static function has_photo(array $input): bool
+    {
+        return !empty($input['media_ref']) || !empty($input['image_subject']);
+    }
+
+    private function missing_photos(array $slots, string $role): bool
+    {
+        // Test all placements without consuming the original selector's attachments or billable references.
+        $media = clone $this->media;
+        foreach ($slots as $slot) {
+            if ($media->choose($slot['media_ref'], $slot['image_subject'], $role)['placeholder']) return true;
+        }
+        return false;
     }
 
     private function widget(array $input, string $fg, string $bg, bool $hero, int $sectionIndex, int $index = 0): array|WP_Error
@@ -551,8 +625,9 @@ final class VisualCompiler
         $link = Blueprint::url($input['link'] ?? '');
         if ($link === false) return $this->error();
         $image = null;
+        $placeholder = false;
         if (in_array($type, ['image', 'image-box'], true)) {
-            $image = $this->media->choose((string) ($input['media_ref'] ?? ''), (string) ($input['image_subject'] ?? $text), $hero ? 'hero' : 'content');
+            $image = $this->media->choose((string) ($input['media_ref'] ?? ''), (string) ($input['image_subject'] ?? $text), $input['image_role'] ?? ($hero && $type === 'image' ? 'hero' : 'content'));
         }
         switch ($type) {
             case 'heading': $settings += ['title' => esc_html($text), 'header_size' => $tag]; break;
@@ -583,13 +658,7 @@ final class VisualCompiler
                         $this->put($settings, $type, 'object-fit', 'cover', true);
                     }
                     $this->put($settings, $type, 'image_border_radius', self::edges($this->direction['spacing']['radius']), !$this->create_plan);
-                    if ($placeholder) {
-                        $subject = Text::plain($input['image_subject'] ?? $text, 120);
-                        $this->put($settings, $type, 'caption_source', 'custom');
-                        $this->put($settings, $type, 'caption', $subject !== ''
-                            ? sprintf(__('Replace this image · %s', 'cort-ai-studio'), $subject)
-                            : __('Replace this image', 'cort-ai-studio'));
-                    }
+                    if ($placeholder) $settings += ImagePlaceholder::settings(Text::plain($input['image_subject'] ?? $text, 120), $treatment);
                 }
                 break;
             case 'icon': case 'icon-box':
@@ -601,9 +670,10 @@ final class VisualCompiler
                 break;
             case 'image-carousel':
                 $images = [];
+                $subject = Blueprint::plain($input['image_subject'] ?? '', 180) ?: $text;
                 foreach (array_slice(is_array($input['items'] ?? null) ? $input['items'] : [], 0, 8) as $ref) {
                     if (!is_string($ref)) return $this->error();
-                    $item = $this->media->choose($ref, (string) ($input['image_subject'] ?? $text), 'gallery');
+                    $item = $this->media->choose($ref, $subject, 'gallery');
                     unset($item['placeholder']); $images[] = $item;
                 }
                 if (!$images) return Support::error('gallery', __('A gallery needs image references. Use image widgets with placeholders when media is missing.', 'cort-ai-studio'));
@@ -686,7 +756,7 @@ final class VisualCompiler
         $animate = $this->create_plan
             ? $sectionIndex > 0 && !empty($input['secondary_entrance']) && $link === '' && in_array($type, ['image', 'icon'], true)
             : ($input['animation'] ?? 'none') !== 'none' && !in_array($type, ['image-carousel', 'animated-headline'], true);
-        if ($this->direction['motion'] === 'subtle' && $animate) $this->entrance($settings, $type, $this->create_plan ? min(180, $index * 60) : min(240, $index * 70));
+        if ($this->direction['motion'] === 'subtle' && $animate && !$placeholder) $this->entrance($settings, $type, $this->create_plan ? min(180, $index * 60) : min(240, $index * 70));
         if ($this->layout === 'flexbox') $this->put($settings, $type, '_margin', self::edges(0));
         $node = $this->node('widget', $settings, []); unset($node['isInner']); $node['widgetType'] = $type;
         return $node;

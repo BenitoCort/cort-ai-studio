@@ -263,13 +263,16 @@ test('Image failure preserves the native page proposal', function () use ($servi
     check($row['status'] === 'preview' && count($row['warnings']) > 0, json_encode($row['warnings']));
     usable($service->discard($row['id']));
 });
-if (getenv('CORT_AI_TEST_JPEG') && is_file(getenv('CORT_AI_TEST_JPEG'))) test('Generated images retain Media Library IDs and alt text', function () use ($service, $repo, $adapter, &$nextPlan, &$imageFailure) {
+if (getenv('CORT_AI_TEST_JPEG') && is_file(getenv('CORT_AI_TEST_JPEG'))) test('Generated images retain Media Library IDs and alt text', function () use ($service, $repo, $adapter, &$nextPlan, &$imageFailure, &$calls) {
     release_cooldown(); $imageFailure = false; $nextPlan = plan();
     $image = widget('image'); $image['media_ref'] = 'generated_1'; $nextPlan['sections'][0]['columns'][0]['widgets'][] = $image;
     $nextPlan['images'] = [['ref' => 'generated_1', 'title' => 'Generated test image', 'alt' => 'Accessible test image', 'prompt' => 'A simple editorial image.']];
+    $before = count($calls);
     try { $row = finish($service, $repo, usable($service->start(options('create', 0, ['image_count' => 1])))); }
     finally { $imageFailure = true; }
     check($row['status'] === 'preview', json_encode($row['warnings']));
+    check($row['image_placeholders']['count'] === 0 && $row['usage']['images'] === 1
+        && array_column(array_slice($calls, $before), 1) === ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/images/generations'], 'The assigned image did not resolve after one authorized request.');
     $snapshot = usable($adapter->snapshot($row['preview_id']));
     $images = array_values(array_filter(flatten($snapshot['elements']), static fn(array $node): bool => ($node['widgetType'] ?? '') === 'image'));
     $id = $images[0]['settings']['image']['id'] ?? 0;

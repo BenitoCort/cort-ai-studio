@@ -53,6 +53,30 @@ function create_plan(array $sections, array $images = [], array $style = []): ar
     return ['summary' => 'Compose editable sections.', 'unsupported_reason' => '', 'direction' => $style, 'sections' => $sections, 'images' => $images];
 }
 
+function image_slot_homepage(): array
+{
+    $hero = create_section('Build your next chapter', 'hero_split', 'We help neighborhood businesses create practical, editable websites.', [
+        'label' => 'Hero', 'media' => create_media('Design team reviewing a website layout'),
+    ]);
+    $about = create_section('About the studio', 'image_feature', 'We work with local teams on research, content and design.', [
+        'label' => 'About', 'media' => array_replace(create_media('Designer at the studio'), ['image_treatment' => 'portrait']),
+    ]);
+    $about['layout']['media_side'] = 'left';
+    $services = create_section('Our services', 'service_showcase', 'Choose the support that fits your project.', ['label' => 'Services', 'anchor' => 'studio-services', 'items' => [
+        create_item('Discover', 'We clarify the brief together.', '', 'Notes from a research workshop'),
+        create_item('Design', 'We build an editable website.', '', 'Website design on a monitor'),
+        create_item('Review', 'We walk through the result with your team.', '', 'Team comparing printed prototypes'),
+    ]]);
+    $benefits = create_section('What you gain', 'benefits_list', 'Your team leaves with a site it can maintain.', ['label' => 'Benefits', 'items' => [
+        create_item('Clarity', 'Keep important information easy to find.', 'check-circle'),
+        create_item('Ownership', 'Update copy and photos while the layout stays intact.', 'users'),
+    ]]);
+    $cta = create_section('Plan your project', 'cta_band', 'Choose the service you need to get started.', [
+        'label' => 'Call to action', 'tone' => 'dark', 'cta' => ['label' => 'Explore our services', 'link' => '#studio-services'],
+    ]);
+    return create_plan([$hero, $about, $services, $benefits, $cta]);
+}
+
 /** Reuse the basic lifecycle cases for the single-call Create Page path. */
 function create_from_basic_plan(array $basic): array
 {

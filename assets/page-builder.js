@@ -265,6 +265,15 @@
         find('result').hidden = false;
         find('stage').textContent = labels[operation.status] || operation.status;
         find('summary').textContent = operation.pause || operation.summary || operation.stage_label || operation.stage;
+        const placeholders = find('image-placeholders');
+        const images = operation.image_placeholders;
+        placeholders.replaceChildren();
+        placeholders.hidden = !images?.count || !['preview', 'applied'].includes(operation.status);
+        if (!placeholders.hidden) {
+            const sections = node('ul');
+            for (const section of images.sections) sections.append(node('li', `${section.name} · ${number.format(section.count)}`));
+            placeholders.append(node('p', images.message), sections);
+        }
         const designReport = find('design-report');
         designReport.replaceChildren();
         designReport.hidden = !operation.design_summary && !operation.design_quality;
@@ -293,8 +302,11 @@
         if (operation.design_quality) {
             designReport.append(node('h3', 'Design checks'));
             const list = node('ul');
-            const names = {heading_hierarchy: 'Heading hierarchy', unique_anchors: 'Unique section links', responsive_elements: 'Responsive layout elements', styled_components: 'Styled components', layout_variants: 'Section compositions', distinct_images: 'Distinct images', duplicate_images: 'Extra image repetitions', placeholders: 'Images to replace', minimum_solid_text_contrast: 'Minimum text contrast on solid backgrounds'};
-            for (const [key, value] of Object.entries(operation.design_quality.checks || {})) list.append(node('li', `${names[key] || key.replaceAll('_', ' ')}: ${value}`));
+            const names = {heading_hierarchy: 'Heading hierarchy', unique_anchors: 'Unique section links', responsive_elements: 'Responsive layout elements', styled_components: 'Styled components', layout_variants: 'Section compositions', distinct_images: 'Distinct images', duplicate_images: 'Extra image repetitions', placeholders: 'Pending images', minimum_solid_text_contrast: 'Minimum text contrast on solid backgrounds'};
+            for (const [key, value] of Object.entries(operation.design_quality.checks || {})) {
+                if (key === 'placeholders' && images?.count) continue;
+                list.append(node('li', `${names[key] || key.replaceAll('_', ' ')}: ${value}`));
+            }
             designReport.append(list, node('p', operation.design_quality.validation_scope));
         }
         find('resume').hidden = !active(operation) || Boolean(loop);

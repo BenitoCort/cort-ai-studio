@@ -6,6 +6,7 @@ use CortAIStudio\PageBuilder\DraftForm;
 use CortAIStudio\PageBuilder\ElementorCapabilities;
 use CortAIStudio\PageBuilder\WidgetContracts;
 use CortAIStudio\PageBuilder\ElementorAdapter;
+use CortAIStudio\PageBuilder\ImagePlaceholder;
 
 if (PHP_SAPI !== 'cli' || !defined('CORT_AI_PB_TEST_INSTALLATION') || CORT_AI_PB_TEST_INSTALLATION !== true || !function_exists(__NAMESPACE__ . '\\test')) exit;
 
@@ -99,6 +100,37 @@ test('Slides respect actual background repeater fields and preserve imagery thro
     check(in_array($hasNative ? 'slides' : 'image', array_column(flatten($compiled['elements']), 'widgetType'), true), 'Slide imagery was lost or written to an undeclared control.');
     $saved = visual_save($compiled['elements'], 'Compatible slides with media');
     check(str_contains($saved['html'], 'First confirmed item') && $compiled['design_quality']['checks']['distinct_images'] >= 1, 'Slide content/media was not preserved.');
+});
+
+test('Native alternatives keep each unresolved composite image and preserve assigned media and copy', function () use (&$cafeMedia) {
+    $types = ['image-box' => 1, 'call-to-action' => 1, 'slides' => 1, 'image-carousel' => 2, 'image-gallery' => 2, 'gallery' => 2];
+    foreach ($types as $type => $count) {
+        $input = composite_widget($type, []);
+        $input['image_subject'] = 'A new storefront photograph';
+        $input['entries'][0]['image_subject'] = 'The storefront from the street';
+        $input['entries'][1]['image_subject'] = in_array($type, ['image-carousel', 'image-gallery', 'gallery'], true) ? 'The storefront window display' : '';
+        foreach (['flexbox', 'classic'] as $layout) {
+            $compiled = visual_compile(composite_plan($input), [], $layout, direction());
+            $nodes = flatten($compiled['elements']);
+            $photos = array_filter($nodes, static fn(array $n): bool => ($n['widgetType'] ?? '') === 'image');
+            check(!in_array($type, array_column($nodes, 'widgetType'), true) && count($photos) === $count, 'Unresolved composite did not fall back to one widget per image: ' . $type);
+            foreach ($photos as $photo) check($photo['settings']['image'] === ImagePlaceholder::EMPTY_MEDIA, 'Composite fallback assigned synthetic media.');
+            check($compiled['image_placeholders']['count'] === $count, 'Composite slot count is incomplete.');
+            $saved = visual_save($compiled['elements'], 'Pending composite ' . $type . ' ' . $layout);
+            check(!str_contains($saved['html'], '<img') && substr_count($saved['html'], 'data-widget_type="image.default"') === $count, 'Composite fallback did not render cleanly.');
+            if ($type === 'call-to-action') check(str_contains($saved['html'], 'Learn more'), 'CTA lost its editable action.');
+            if ($type === 'slides') check(str_contains($saved['html'], 'Second plain description.'), 'Slide fallback lost its copy.');
+        }
+    }
+
+    $first_ref = array_key_first($cafeMedia);
+    $carousel = composite_widget('image-carousel', []);
+    $carousel['items'] = [$first_ref];
+    $carousel['entries'][0]['image_subject'] = 'The storefront window display';
+    $compiled = visual_compile(composite_plan($carousel), [$first_ref => $cafeMedia[$first_ref]], 'flexbox', direction());
+    $images = array_values(array_filter(flatten($compiled['elements']), static fn(array $n): bool => ($n['widgetType'] ?? '') === 'image'));
+    check(count($images) === 2 && $images[0]['settings']['image']['id'] === $cafeMedia[$first_ref]['image']['id']
+        && $images[1]['settings']['image'] === ImagePlaceholder::EMPTY_MEDIA, 'The mixed carousel lost its assigned or pending placement.');
 });
 
 test('Draft forms reject submissions until configured and do not change ordinary forms', function () use (&$cafeMedia) {

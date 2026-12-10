@@ -17,14 +17,7 @@ add_filter('pre_http_request', static function ($pre, $args, $url) {
     $plan['sections'][1]['label'] = 'Our services';
     $plan['sections'][1]['columns'] = array_fill(0, 3, ['widgets' => [CortAIStudioTests\widget('icon'), CortAIStudioTests\widget('heading', 'A clear service'), CortAIStudioTests\widget('text-editor', 'Confirmed test information.')]]);
     if ($schema === 'cort_ai_design_direction') $plan = CortAIStudioTests\direction(2);
-    if ($schema === 'cort_ai_create_page') $plan = CortAIStudioTests\create_plan([
-        CortAIStudioTests\create_section('Build your next chapter', 'hero_centered', 'An isolated test of native Elementor preview and approval.', ['label' => 'Hero']),
-        CortAIStudioTests\create_section('Our services', 'cards', 'Confirmed test information.', ['items' => [
-            CortAIStudioTests\create_item('Discover', 'We clarify the brief.', 'users'),
-            CortAIStudioTests\create_item('Design', 'We build an editable composition.', 'briefcase'),
-            CortAIStudioTests\create_item('Review', 'We check the result.', 'check-circle'),
-        ]]),
-    ]);
+    if ($schema === 'cort_ai_create_page') $plan = CortAIStudioTests\image_slot_homepage();
     if ($schema === 'cort_ai_seo_seo') {
         $plan = ['title' => 'Design Workshop and Agenda', 'alternative_title' => 'Design Workshop Details',
             'description' => 'Review our workshop agenda and explore examples of design prototypes.', 'intent' => 'Find workshop details'];

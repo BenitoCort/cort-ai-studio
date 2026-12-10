@@ -47,6 +47,10 @@ async function review(row) {
     assert.ok(document.includes(`data-elementor-id="${row.preview_id}"`), 'Normal frontend did not render native Elementor data.');
     assert.ok(document.includes('page-design.css'), 'Generated page accessibility styles were not enqueued.');
     assert.ok(document.includes('cort-ai-pb-preview'), 'Rendered preview was not acknowledged at wp_footer.');
+    if (row.image_placeholders?.count) {
+        assert.equal([...document.matchAll(/data-cort-ai-image-label=/g)].length, row.image_placeholders.count);
+        assert.ok(!document.includes('placeholder.png'), 'The preview linked to a placeholder image file.');
+    }
     const loaded = await ok('operations/' + row.id);
     assert.equal(loaded.reviewed, true, 'Actual frontend preview did not enable approval.');
     return loaded;
@@ -65,21 +69,34 @@ if (state.elementor.providers?.pro_elements?.detected) {
     assert.ok(state.elementor.widget_catalog.some((widget) => widget.name === 'form' && widget.authoring), 'Available PRO Elements Form contract missing.');
 }
 if (state.current) await ok(`operations/${state.current.id}/discard`, 'POST');
-const options = {request_id: randomUUID(), page_id: 0, operation: 'create', title: 'HTTP native preview test', slug: 'http-native-preview-test', instructions: 'Create native test sections for a standalone landing page.', model: Object.keys(config.efforts)[0], effort: 'medium', image_count: 0, media_ids: [], document_layout: 'elementor_canvas'};
+const options = {request_id: randomUUID(), page_id: 0, operation: 'create', title: 'HTTP native preview test', slug: 'http-native-preview-test', instructions: 'Create native test sections for a standalone landing page.', model: Object.keys(config.efforts)[0], effort: 'medium', image_count: 0, media_ids: [], reuse_media: false, document_layout: 'elementor_canvas'};
 let row = await finish(await ok('operations', 'POST', options));
 assert.ok(row.design_summary?.art_direction && row.design_quality?.checks, 'Visual direction/check report missing.');
 assert.equal(row.usage.input_tokens, 120, 'Unified planning and composition input usage must be recorded.');
 assert.equal(row.usage.output_tokens, 220, 'Unified planning and composition output usage must be recorded.');
+assert.equal(row.usage.images, 0);
+assert.equal(row.image_placeholders.count, 5);
+assert.deepEqual(row.image_placeholders.sections, [{name: 'Hero', count: 1}, {name: 'About', count: 1}, {name: 'Services', count: 3}]);
+const plain = new URL(row.preview_url);
+plain.searchParams.delete('cort_ai_pb_nonce');
+const plainPreview = await fetch(plain, {headers: {Cookie: cookie}});
+assert.equal(plainPreview.status, 200);
+const plainHtml = await plainPreview.text();
+assert.ok(plainHtml.includes('cort-ai-image-slot') && !plainHtml.includes('data-cort-ai-image-label='), 'Only the authenticated operation preview can display slot labels.');
+assert.equal((await ok('operations/' + row.id)).reviewed, false, 'A plain preview acknowledged the operation.');
 assert.equal((await request(`operations/${row.id}/approve`, 'POST', {approved: true, preview_hash: row.preview_hash})).response.status, 409, 'Unreviewed proposal was applied.');
 row = await review(row);
 row = await ok(`operations/${row.id}/approve`, 'POST', {approved: true, preview_hash: row.preview_hash});
 assert.equal(row.status, 'applied');
+const draftPreview = await fetch(row.preview_url, {headers: {Cookie: cookie}});
+assert.equal(draftPreview.status, 200);
+assert.ok(!(await draftPreview.text()).includes('data-cort-ai-image-label='), 'The approved draft received a preview-only label.');
 const pageId = row.page_id;
 const original = await ok('pages/' + pageId);
 assert.equal(original.status, 'draft');
 assert.equal(original.editable, true);
 assert.equal(original.layout, state.elementor.containers ? 'flexbox' : 'classic');
-assert.equal(original.tree.length, 2);
+assert.equal(original.tree.length, 5);
 assert.equal(original.document_layout, 'elementor_canvas', 'Canvas template did not persist through approval.');
 await new Promise((resolve) => setTimeout(resolve, 8100)); // The actual public endpoint cooldown.
 row = await finish(await ok('operations', 'POST', {...options, request_id: randomUUID(), operation: 'reorder', page_id: pageId, section_id: original.tree[0].id, position: 'end'}));
@@ -88,9 +105,9 @@ row = await review(row);
 row = await ok(`operations/${row.id}/approve`, 'POST', {approved: true, preview_hash: row.preview_hash});
 assert.equal(row.status, 'applied');
 assert.ok(row.backup_id && row.can_restore);
-assert.equal((await ok('pages/' + pageId)).tree[1].id, original.tree[0].id, 'Section move was not saved.');
+assert.equal((await ok('pages/' + pageId)).tree.at(-1).id, original.tree[0].id, 'Section move was not saved.');
 row = await ok(`operations/${row.id}/restore`, 'POST', {approved: true});
 assert.equal(row.status, 'restored', row.warnings.join(' '));
 assert.equal((await ok('pages/' + pageId)).tree[0].id, original.tree[0].id, 'Original order was not restored.');
-console.log('PASS HTTP admin/assets, nonce protection, native frontend preview acknowledgement, mandatory review, draft creation, reorder, source isolation, approval, backup and restoration.');
+console.log('PASS HTTP admin/assets, nonce protection, preview-only labels for five native Image slots, mandatory review, draft creation, reorder, source isolation, approval, backup and restoration.');
 console.log('No real OpenAI calls; provider responses come from the disposable fixture.');

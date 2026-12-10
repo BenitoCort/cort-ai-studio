@@ -52,7 +52,7 @@ final class DesignQuality
         if (array_diff($fragmentLinks, array_merge($anchors, $existingAnchors))) $warnings[] = __('A button links to an anchor not found in the page content. Verify its destination in the preview.', 'cort-ai-studio');
         $unique = count(array_unique($report['patterns']));
         if (count($report['patterns']) >= 4 && $unique < 3) $warnings[] = __('The page uses limited layout variety. Consider a more varied composition.', 'cort-ai-studio');
-        $placeholders = count(array_filter($report['image_assignments'], static fn(array $image): bool => $image['placeholder']));
+        $placeholders = ImagePlaceholder::summarize($elements)['count'];
         $previous = 0;
         foreach ($headings as $tag) { $level = (int) substr($tag, 1); if ($previous && $level > $previous + 1) $warnings[] = __('Review a skipped heading level in the proposal.', 'cort-ai-studio'); $previous = $level; }
         return array_replace($report, ['checks' => ['heading_hierarchy' => 'checked', 'unique_anchors' => 'checked', 'responsive_elements' => $responsive, 'styled_components' => $styled, 'layout_variants' => $unique, 'distinct_images' => count(array_unique($images)), 'duplicate_images' => count($images) - count(array_unique($images)), 'placeholders' => $placeholders, 'minimum_solid_text_contrast' => $contrasts ? round(min($contrasts), 2) : 'review'],

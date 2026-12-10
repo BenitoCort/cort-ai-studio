@@ -30,7 +30,7 @@ require dirname(__DIR__) . '/src/PageBuilder/ElementorCapabilities.php';
 require dirname(__DIR__) . '/src/PageBuilder/ElementorAdapter.php';
 $state = (new CortAIStudio\PageBuilder\ElementorAdapter())->availability();
 $available = !in_array($version, ['absent', 'uninitialized'], true);
-$supported = $version === '4.4.1';
+$supported = $available && version_compare($version, '3.21', '>=') && version_compare($version, '4.5', '<');
 if ($state['available'] !== $available || $state['supported'] !== $supported || $state['containers'] !== $supported) {
     fwrite(STDERR, "Unexpected compatibility gate.\n"); exit(1);
 }

@@ -45,8 +45,8 @@ final class WidgetContracts
     {
         return [
             'icon-list' => 'heading + text-editor', 'accordion' => 'heading + text-editor', 'toggle' => 'heading + text-editor', 'tabs' => 'heading + text-editor',
-            'counter' => 'heading + text-editor', 'image-gallery' => 'image-carousel or image sequence', 'gallery' => 'image-carousel or image sequence',
-            'call-to-action' => 'heading + text-editor + button', 'flip-box' => 'static heading + text-editor + button',
+            'counter' => 'heading + text-editor', 'image-gallery' => 'image widgets', 'gallery' => 'image widgets', 'image-carousel' => 'image widgets',
+            'image-box' => 'image + heading + text-editor', 'call-to-action' => 'heading + text-editor + button with optional image', 'flip-box' => 'static heading + text-editor + button with optional image',
             'animated-headline' => 'heading', 'slides' => 'static image + heading + text-editor + button',
         ];
     }

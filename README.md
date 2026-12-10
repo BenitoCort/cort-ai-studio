@@ -1,8 +1,10 @@
-# Cort AI Studio 1.3.5
+# Cort AI Studio 1.3.6
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
 La navegación incluye Dashboard, AI Blog Writer, AI Page Builder, AI SEO Optimizer, Coming Soon y Settings. Create Page combina el diseño y el contenido en un plan para Elementor y genera borradores editables con composiciones adaptadas al objetivo de la página. El selector visual ofrece Modern, Classic, Elegant, Minimalist, Bold y una opción automática. El generador combina introducciones editoriales, servicios con imágenes, beneficios con separadores, procesos y perfiles de equipo. Create Page ofrece GPT-6.1 Terra y GPT-6.2 Sol. Elementor y sus extensiones, incluido PRO Elements, aportan los widgets y controles disponibles. [Arquitectura, compatibilidad y pruebas de AI Page Builder](docs/page-builder.md).
+
+**Do not generate images** conserva las ubicaciones de imagen previstas en el diseño. AI Page Builder usa las imágenes seleccionadas o las coincidencias de la biblioteca según las opciones del formulario. Las ubicaciones restantes conservan sus proporciones con widgets Image nativos vacíos. La vista previa identifica esos espacios y el resultado indica cuántos quedan en cada sección. Después de aprobar el borrador, abre **Edit in Elementor** y elige las imágenes desde la Biblioteca de medios.
 
 AI SEO Optimizer analiza páginas y entradas de WordPress, propone un título SEO y una metadescripción en una sola solicitud y permite editar el texto alternativo de los usos de imagen que selecciones. Guarda los campos aprobados en Rank Math, Yoast SEO o Cort AI Studio. [Uso, alcance del guardado y pruebas de AI SEO Optimizer](docs/seo-optimizer.md).
 
@@ -64,6 +66,8 @@ Las etapas de texto y búsqueda solicitan el modo de ejecución en segundo plano
 El código PHP usa el namespace `CortAIStudio`. La activación crea una tabla con el prefijo de cada sitio para rastrear y recuperar operaciones. Las llamadas a OpenAI pasan por `OpenAI`. Los modelos y los idiomas de contenido se registran en `Settings`. Los módulos nuevos pueden registrarse en `Plugin::boot()` con rutas y permisos propios.
 
 Para trabajar en el código, copia el directorio `cort-ai-studio` a `wp-content/plugins` de un entorno de desarrollo. La carpeta completa es la raíz que debes conservar al empaquetar el ZIP. El plugin carga PHP, JavaScript y CSS directamente desde sus archivos y funciona con la instalación estándar de WordPress.
+
+El paquete instalable se genera en `dist/cort-ai-studio-<versión>.zip` con una carpeta raíz `cort-ai-studio/`. Incluye `cort-ai-studio.php`, `README.md`, `readme.txt` y los directorios `assets`, `docs`, `src` y `views`. Los archivos de pruebas permanecen en el repositorio.
 
 ~~~bash
 find cort-ai-studio -name '*.php' -type f -exec php -l {} \;

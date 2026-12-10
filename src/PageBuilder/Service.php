@@ -63,7 +63,7 @@ final class Service
         $warnings = [];
         $media = $this->media($options['media_ids'], $source['elements'] ?? [], $options, [], $warnings);
         if (is_wp_error($media)) return $media;
-        for ($i = 1; $i <= $options['image_count']; ++$i) $media['generated_' . $i] = ['ref' => 'generated_' . $i, 'title' => 'Optional AI image', 'alt' => '', 'image' => ['id' => 0, 'url' => '']];
+        for ($i = 1; $i <= $options['image_count']; ++$i) $media['generated_' . $i] = ['ref' => 'generated_' . $i, 'title' => 'Optional AI image', 'alt' => '', 'image' => ImagePlaceholder::EMPTY_MEDIA];
         $state = [
             'options' => $options, 'source' => $source, 'source_hash' => $source ? $this->adapter->fingerprint($source) : '',
             'analysis' => $analysis, 'profile' => $settings['profile'], 'rates' => $settings['rates'], 'budget' => $settings['budget'],
@@ -287,7 +287,7 @@ final class Service
     {
         $state = &$row['state'];
         $plan = $state['plan']['images'][$state['image_index']] ?? null;
-        if (!$plan) { $state['stage'] = 'save_preview'; return; }
+        if (!$plan || $state['image_index'] >= $state['options']['image_count']) { $state['stage'] = 'save_preview'; return; }
         if (!current_user_can('upload_files')) { $state['warnings'][] = __('Images were skipped because upload permission changed.', 'cort-ai-studio'); $state['stage'] = 'save_preview'; return; }
         $quote = Usage::image_estimate($state['rates'], $state['options']['quality']);
         if ($this->over_budget($row, $quote)) { $state['warnings'][] = __('Remaining images were skipped because of the estimated spending limit.', 'cort-ai-studio'); $state['stage'] = 'save_preview'; return; }
@@ -347,6 +347,7 @@ final class Service
         $state['changes'] = $candidate['changes'];
         $state['summary'] = $state['plan']['summary'];
         $state['design_quality'] = $candidate['design_quality'] ?? null;
+        $state['image_placeholders'] = $candidate['image_placeholders'] ?? null;
         foreach ($state['design_quality']['warnings'] ?? [] as $warning) $state['warnings'][] = $warning;
         $state['preview_hash'] = $this->adapter->fingerprint($snapshot);
         $state['preview_content'] = $snapshot['post']['post_content'];
@@ -517,12 +518,18 @@ final class Service
         $state = $row['state'];
         $preview = $row['preview_id'] && current_user_can('edit_post', $row['preview_id']) && get_post_status($row['preview_id']) === 'draft';
         $url = $preview ? add_query_arg(['cort_ai_pb_operation' => $row['id'], 'cort_ai_pb_nonce' => wp_create_nonce('cort_ai_pb_preview_' . $row['id'])], get_preview_post_link($row['preview_id'])) : '';
+        $placeholders = $state['image_placeholders'] ?? null;
+        if (!empty($placeholders['count'])) {
+            $count = $placeholders['count'];
+            $placeholders['message'] = sprintf(_n('%s image placeholder is ready to fill in Elementor.', '%s image placeholders are ready to fill in Elementor.', $count, 'cort-ai-studio'), number_format_i18n($count));
+        }
         return [
             'id' => $row['id'], 'page_id' => $row['page_id'], 'preview_id' => $row['preview_id'], 'title' => $state['options']['title'] ?? '',
             'operation' => $row['operation'], 'status' => $row['status'], 'stage' => $state['stage'] ?? '', 'created_at' => $row['created_at'],
             'stage_label' => $this->stage_label($state),
             'model' => $row['model'], 'usage' => $row['usage'], 'warnings' => array_values(array_unique($state['warnings'] ?? [])),
             'design_summary' => $state['design_summary'] ?? null, 'design_quality' => $state['design_quality'] ?? null,
+            'image_placeholders' => $placeholders,
             'document_layout' => $state['options']['document_layout'] ?? 'preserve',
             'pause' => $state['paused'] ?? '', 'summary' => $state['summary'] ?? '', 'changes' => $state['changes'] ?? [],
             'preview_hash' => $state['preview_hash'] ?? '', 'preview_url' => $url,

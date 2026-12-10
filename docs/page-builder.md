@@ -1,6 +1,6 @@
 # AI Page Builder — architecture, compatibility and operation
 
-This release adds a native Elementor page workflow to Cort AI Studio. Blog Writer's generation classes, HTTP transport, settings storage and usage calculations remain shared or unchanged. No Composer/npm dependency, MCP client, new provider key, or third-party widget package is required.
+AI Page Builder creates and edits Classic and Flexbox Elementor pages using the site's registered native widgets, an editable draft preview and explicit approval. It uses Cort AI Studio's existing OpenAI settings, media service and usage accounting.
 
 ## Files and responsibilities
 
@@ -26,14 +26,15 @@ src/PageBuilder/
   ClassicWidgets.php           Bounded native content adapters for composite/advanced classic widgets
   DraftForm.php                Blocks unconfigured generated forms through native validation hooks
   VisualCompiler.php           Native visual roles, compositions and responsive controls
-  MediaSelection.php           Context scoring, deduplication and native placeholders
+  MediaSelection.php           Context scoring, deduplication and attachment assignment
+  ImagePlaceholder.php         Native empty media settings, layout wrapper and section counts
   DesignQuality.php            Deterministic checks before saving generated compositions
   PreviewBackup.php            Temporary drafts, transactions, original snapshots, restoration
   Repository.php               Per-operation journal and usage aggregates
 views/page-builder.php         Page selection, instructions, review, approval, operation history
 assets/page-builder.js         Browser workflow and real preview controls
 assets/page-builder.css        Scoped admin layout
-assets/page-design.css         Scoped focus and reduced-motion accessibility guards
+assets/page-design.css         Empty image proportions, preview labels, focus and reduced motion
 tests/fixtures.php             Synthetic page plans
 tests/visual-fixtures.php      Five-section cafe test content, not a production template
 tests/visual.php               Native visual CSS, patterns, media and document-layout checks
@@ -42,6 +43,7 @@ tests/widget-capabilities.php  Provider-independent contract tests without offic
 tests/integration.php          Guarded disposable-WordPress integration suite
 tests/compatibility.php        Missing/unsupported Elementor feature-gate checks
 tests/http-preview.mjs         Real HTTP/frontend preview and approval checks
+tests/image-placeholders-browser.mjs Responsive preview and image selection/save in Elementor
 tests/local-router.php         Explicitly isolated loopback test-server fixture
 tests/mock-provider.php        Synthetic provider for the HTTP test server only
 docs/page-builder.md           This guide
@@ -57,9 +59,9 @@ The existing `src/Writer.php`, `Article.php`, `Drafts.php`, `Jobs.php`, `Images.
 2. Read the hierarchy and a bounded outline: IDs, widget types, labels, content, media references, local/global colors, typography, spacing, responsive settings, animations and CSS identifiers. Arbitrary custom CSS and executable widget content are not sent to the model. The active kit supplies global color/font references; it is read, never edited by this module.
 3. Persist an operation with a UUID, user, page, model, options, original snapshot, profile and rate/budget snapshot. Only one unfinished proposal per requesting user is allowed. Blog Writer's site-wide active slot is independent.
 4. Create Page requests its design and copy together in one strict Responses API call. Add Section uses separate visual direction and composition requests. The operation records usage for each completed response. Edit and Update Content request scoped widget changes. Remove and Reorder run without a text request. In-flight operations resume with the plan format they started with.
-5. Resolve relevant Media Library references, compile native controls and validate scope/design before optional image charges. Discard unused image plans. Create a separate native Elementor **draft**; new pages persist their selected template through the document settings API. Generate optional images there using the existing Images API and Media Library service. A failed image leaves a native placeholder and warning; it does not discard the rest of the proposal. Recheck the final composition after images resolve.
+5. Resolve the planned image placements against selected or relevant Media Library attachments. Compile the native controls and validate scope and design before optional image charges. Discard unused image plans. Create a separate native Elementor **draft** and persist the selected template through the document settings API. Generate only the authorized photos used by the plan, then recompile with their attachments. Unassigned placements and failed requests leave editable Image widgets.
 6. Save through Elementor's document API, compare the stored tree to the proposed tree, and render it with Elementor's frontend renderer. Any discarded/changed setting causes rejection. No original page has been written at this point.
-7. Open the normal WordPress frontend preview, in the iframe or a separate tab. The module observes actual Elementor output and marks the exact preview fingerprint reviewed at `wp_footer`. Merely having a preview URL does not authorize applying it. Desktop/tablet/mobile controls change iframe viewport width; this is not a claim of device/browser certification.
+7. Open the WordPress frontend preview in the iframe or a separate tab. The Page Builder preview labels empty image slots for the authorized reviewer and acknowledges the rendered fingerprint at `wp_footer`. The desktop, tablet and mobile controls change the preview viewport width.
 8. The user checks the approval box and clicks **Apply approved changes**. The server requires capabilities, REST nonce, reviewed fingerprint and explicit approval, then verifies that the preview, original, Elementor version and design system have not changed.
 9. For an existing page, persist a backup before writing, lock its post/metadata rows in an InnoDB transaction, recheck editor locks and the source fingerprint, save through Elementor and verify the result. Preserve the page's title, slug, status, document settings and unrelated elements. New pages become normal editable drafts; they are never automatically published.
 10. Retain the journal, usage and backup identifier. **Restore previous version** is separately approved and only succeeds if the document still matches the applied version. An interrupted apply/restore is reconciled from saved state; uncertain or conflicting states are not silently overwritten.
@@ -91,7 +93,7 @@ The form offers Automatic, Modern, Classic, Elegant, Minimalist and Bold. Automa
 | --- | --- |
 | Split hero and editorial | 62/38, 50/50 or 42/58 columns. The image can sit on either side. The brief can choose to stack on tablet. Mobile puts the copy first. |
 | Editorial introduction and image feature | Separate heading and prose columns for an introduction. A feature pairs a large photo with copy, details and an optional action. |
-| Cover and centered hero | A constrained content column with either a photographic background and dark overlay or a text-led composition. The cover uses a solid dark background when the photo or overlay controls are missing. |
+| Cover and centered hero | A constrained content column with a photographic background and dark overlay or a text-led composition. A cover awaiting its photo uses a responsive split with the original copy and an empty Image widget. |
 | Services, cards and features | Image-led services and responsive grids with filled, outlined or open surfaces. A lead card can use a broader column. Tablet uses two columns and mobile uses one. |
 | Benefits and timeline | A side introduction with a vertical list of benefits separated by horizontal rules or numbered milestones on a vertical rule. |
 | Steps and alternating process | Numbered groups in a grid or alternating steps with a photo or number panel and a separate copy area. |
@@ -101,7 +103,13 @@ The form offers Automatic, Modern, Classic, Elegant, Minimalist and Bold. Automa
 
 The normalizer varies consecutive grids with matching geometry and card treatments. The status report lists the visual style, the purpose and layout of each section, and the facts the editor still needs. When a requested section has no usable copy, the draft shows the specific information needed. Buttons use supplied links, published pages detected on the site or verified local anchors. A CTA with a label and a missing destination stays in the draft as an unlinked Button widget with a configuration notice. Display and card headline sizes use native responsive values with the chosen kit font. Elementor’s document settings hide the theme title so the generated H1 can lead the page.
 
-The generator prioritizes the selected media reference and looks for a relevant match when that asset is unavailable. Image widgets read the attachment’s saved alt text and can use a page-specific descriptive fallback. Missing inline images use Elementor placeholders with replacement captions. Failed image requests retain the rest of the draft and add a notice. The existing authorized image slots, cost estimates and usage accounting apply.
+### Image placements in 1.3.6
+
+The plan decides where images serve the brief and records a subject and crop for each placement. **Do not generate images** disables the OpenAI Images endpoint for the proposal. **Select / upload images** and **Also find relevant images in Media Library** still control which attachments are available for the plan. A resolved image retains its Media Library reference and attachment alt text, with a page-specific fallback when applicable. Failed image requests retain their placement and show a warning.
+
+In Elementor 4.4.0, removing an image in the native media control saves `settings.image` as `{"url":"","id":""}`. The compiler writes that same value to each pending `image` widget. The explicit empty value overrides the default image that Elementor supplies when adding a blank Image widget from its panel. The widget keeps its native alignment, crop, radius and responsive settings. Select the named Image widget in Elementor's **Structure** panel, then use **Choose Image** to assign a Media Library item. [Elementor media control](https://developers.elementor.com/docs/editor-controls/control-media).
+
+Elementor skips the Image widget's image markup for an empty URL in both the frontend renderer and the editor template. Cort AI Studio keeps the generated widget's empty native wrapper and gives it a bounded aspect ratio. Flexbox and classic columns retain their widths, padding and responsive layout. The authenticated Page Builder preview outlines and labels the slots. A normal draft preview or published page renders the reserved space without labels, captions or placeholder files. The result counts the empty native widgets and lists the sections where they were added.
 
 Gradient stops are editable local colors derived from the palette. Gradients and the first full-background hero use Elementor’s native lazy-load exemption to keep their backgrounds visible with the copy. The motion setting can disable motion for the entire proposal. Subtle entrance effects apply to secondary, unlinked media and icons when registered. Headings and primary actions are visible on load. The frontend accessibility stylesheet respects reduced motion.
 
@@ -115,7 +123,7 @@ The eleven bounded patterns are centered, split, background, overlay, asymmetric
 
 Motion is `none` or `subtle`: native entrance fades with bounded stagger, native image hover and capability-gated card transforms. Popover/switcher values are taken from native control contracts. Motion-free styles use static alternatives for Flip Box/Animated Headline and counters start at their final value. Carousels/Slides do not autoplay. The small frontend stylesheet adds focus indicators and respects `prefers-reduced-motion`; it contains no model-generated design CSS. Advanced scrolling/parallax Motion Effects are not authored. Atomic remains excluded.
 
-Media selection uses title, alt, description, requested subject and role. Optional automatic library searches are bounded and run against the initial brief and later component subjects. Only readable local image attachments are candidates. Attachments and canonical file URLs are deduplicated across generated components; users can explicitly allow reuse. This is metadata matching, not image recognition or pixel-level duplicate detection. Add descriptive media metadata and review the chosen photographs. Missing media uses Elementor's official placeholder, an image-widget caption where applicable and a report warning. Generated images remain optional, with at most two authorized slots.
+Media selection uses title, alt, description, requested subject and role. Optional automatic library searches are bounded and run against the initial brief and later component subjects. Only readable image attachments are candidates. Attachments and canonical file URLs are deduplicated across generated components. Users can explicitly allow reuse. Missing inline and background photos become editable native Image placements. Generated images have at most two authorized slots.
 
 New-page layout choices are Default, Elementor Full Width and Elementor Canvas, with an automatic option constrained by the design brief. Canvas is intended for explicitly standalone pages and hides the document title. Full Width keeps the theme header/footer. Existing pages always preserve their document template/settings through preview, application and restoration. No theme or Theme Builder setting is changed.
 
@@ -133,7 +141,7 @@ The panel separates provider information from capability: Core version, active P
 
 The fourteen reviewed Core contracts cover Heading, Text Editor, Image, Button, Icon, Icon Box, Image Box, Icon List, Accordion, Toggle, Tabs, Counter, Image Carousel and Basic Gallery. Six additional contracts cover Advanced Gallery, Call to Action, Flip Box, Animated Headline, Slides and Form. They are enabled only when actually registered and compatible, including through PRO Elements. Other registered widgets need an explicit authoring adapter; they are not blindly serialized.
 
-Composite content uses up to eight bounded `entries` or form fields. Tabs/accordions receive plain titles and escaped paragraph content. Counters accept bounded confirmed integer values with prefix/suffix. Advanced Gallery has native 3/2/1 columns; Basic Gallery keeps native/theme tablet behavior and reports that limitation. Image-required galleries fall back to a compatible carousel when native attachment data is unavailable. Missing CTA/Accordion/Tabs/Slides can use editable primitive alternatives. Flip Box/Animated Headline use static alternatives for motion-free designs. Slides with photos use a static image/text/button alternative if their native repeater image field is not exposed. Native Slides never autoplay.
+Composite content uses up to eight bounded `entries` or form fields. Tabs and accordions receive plain titles and escaped paragraph content. Counters accept bounded confirmed integer values with prefix and suffix. Advanced Gallery has native 3/2/1 columns. Basic Gallery keeps native or theme tablet behavior. A gallery or carousel with unresolved media uses native Image widgets for each placement, including any attachments already assigned. Image Box, photo CTA, and Slides with unresolved photos use static Image, Heading, Text Editor and Button widgets as appropriate. With resolved media, the registered native controls still support these composites. Flip Box and Animated Headline use static alternatives for motion-free designs. Native Slides never autoplay.
 
 Forms are classic native widgets with text/email/tel/textarea fields. New forms explicitly clear the provider's default submit actions, which can include email/database storage. They have a `cort-ai-draft-form` class and a native form-validation hook prevents successful submission until actions are configured in Elementor. The native hook name is shared by PRO Elements and the compatible Forms API; it does not require the official plugin. Existing ordinary forms are untouched. Recipients, storage, webhooks, CRM/payment/upload fields and external integrations are not generated. Configure legitimate delivery, privacy and spam controls manually in Elementor before publishing a form.
 
@@ -147,7 +155,7 @@ Mechanisms used:
 - `documents->create('wp-page', …)` to create a native preview document.
 - `Document::set_is_built_with_elementor()` and `Document::save(['elements' => …])` to persist native elements. Elementor handles its save hooks, versioning, plain-text content and generated caches.
 - `frontend->get_builder_content_for_display($id, true)` for server-side render verification and the normal WordPress frontend for the visual preview.
-- `elementor/frontend/the_content` and `wp_footer` to acknowledge a rendered preview.
+- `elementor/frontend/widget/should_render` preserves generated empty Image wrappers. `elementor/frontend/the_content` and `wp_footer` add authenticated preview feedback and acknowledge the rendered document.
 - `Core\Files\CSS\Post::create($id)->delete()` to invalidate generated document CSS after restoring or rolling back.
 
 Maintenance-sensitive details: classic widget control IDs, `_elementor_data`, `_elementor_page_settings`, template/version metadata, generated cache keys, global reference formats and responsive control suffixes. These are isolated in the adapter/compiler and must be reviewed when raising the version gate. Normal writes use the document API. Exact snapshot restoration additionally restores only server-owned, whitelisted Elementor metadata and the page template/thumbnail references, then invalidates generated caches. It does not accept arbitrary metadata from the client or AI. Standard WordPress revisions alone are not used as the backup.
@@ -181,10 +189,10 @@ Journals/backups and preview drafts are retained for review; no automatic retent
 2. Open **Cort AI Studio → AI Page Builder**. Create a page or search/select an existing Elementor page. Review compatibility notices and its named/ID hierarchy.
 3. Choose the operation. Select the target section and insertion anchor where applicable. For a new page supply title and optional slug. Close any WordPress/Elementor editor tab for the source page and let its edit lock expire.
 4. Write instructions. Choose a layout for a new page, keeping Default when its theme header/footer are desired. Optionally select/upload Media Library images or enable contextual library reuse; repeated images are disabled unless explicitly allowed. Image generation remains optional (one/two images). Select model/reasoning. No extra API key is required.
-5. Click **Generate / Preview Proposal**. A successful proposal displays actual structured changes, tokens, costs and warnings.
+5. Click **Generate / Preview Proposal**. Review the proposed changes, tokens, costs and any pending image counts by section.
 6. Load the real preview. Inspect desktop/tablet/mobile widths. A theme must render Elementor content and call `wp_footer`; if it does not, automatic approval remains disabled. Opening the preview in a new tab also works; return and refresh operation status.
 7. Check the approval box and apply. New pages remain drafts. For existing published pages, approval writes the reviewed change while retaining publication status.
-8. Open **Edit in Elementor** to continue visual editing. To restore before making further edits, open the operation in history, approve restoration and click **Restore previous version**. If the page has since changed, restore is intentionally blocked: review the newer version rather than overwriting it.
+8. Open **Edit in Elementor** to fill the pending Image widgets from Media Library and save the draft. To restore before making further edits, open the operation in history, approve restoration and click **Restore previous version**. If the page has since changed, review the newer version and resolve the conflict in Elementor.
 
 ## Verification
 
@@ -213,6 +221,16 @@ node tests/http-preview.mjs
 
 Set the disposable installation's `WP_HOME` and `WP_SITEURL` to that loopback origin. The router creates only the disposable `cort_test_admin` session and refuses non-loopback callers/non-test installations. Never deploy these fixtures as server configuration. The HTTP suite checks admin assets, nonce protection, native frontend rendering and footer acknowledgement, blocked unreviewed application, draft-only creation, original isolation, reorder, approval, backup and restoration. Browser interaction/visual QA is a separate check.
 
+If the PHP development server cannot write to its default request directory, set both `upload_tmp_dir` and `sys_temp_dir` to a writable test folder with `-d`. Elementor's editor can send large save requests that PHP buffers to disk.
+
+Run the browser test after `integration.php` and `http-preview.mjs` on the same isolated site. The integration suite uploads the `Bicycle workbench` fixture used by the Elementor Media Library test. Provide a local Playwright installation and a Chromium executable. Both are test dependencies.
+
+```powershell
+$env:CORT_AI_TEST_PLAYWRIGHT = 'C:\path\to\playwright-core\index.mjs'
+$env:CORT_AI_TEST_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+node tests/image-placeholders-browser.mjs
+```
+
 ```powershell
 php tests/compatibility.php absent
 php tests/compatibility.php 3.20.0
@@ -238,6 +256,21 @@ These are structure, CSS and metadata results. Media fixtures are synthetic JPEG
 Additional primary references used for 1.2: [responsive controls](https://developers.elementor.com/docs/editor-controls/responsive-control), [native box shadow group](https://developers.elementor.com/docs/editor-controls/group-control-box-shadow), [page settings/layouts](https://elementor.com/help/page-settings/), [motion effects and accessibility](https://elementor.com/help/motion-effects/), [Core/Pro capabilities](https://elementor.com/help/elementor-pro-vs-free/). The actual installed Core control definitions and emitted CSS were checked as well; documentation alone is not used to assert a native control exists.
 
 Live OpenAI generation, site-specific themes/addons/Pro widgets, custom breakpoints, every supported-version patch and visual behavior across real browsers/devices require staging validation with the site's own configuration. They are not implied by passing mocked-provider integration tests.
+
+### Recorded image placement validation in 1.3.6
+
+The integration suite passed 50 cases with Elementor 4.4.0 Core and 50 with Core plus PRO Elements 4.3.2 on an isolated WordPress 7.1.5 installation with PHP 8.2.12. The OpenAI Responses and Images endpoints used controlled responses.
+
+| Case | Verification |
+| --- | --- |
+| A · Five-section homepage | Five native empty Image widgets across Hero, About and Services, with no image request. The proposal and the approved page both remain drafts. |
+| B · Split hero | The desktop photo column reserves its space and stacks below the copy on tablet and mobile. The native widget keeps the empty media value and responsive styling. |
+| C · Service cards | Three independent image slots and responsive rows of three, two and one column at 1440, 820 and 390 px in Chrome. The preview labels appear only on the authorized review URL. |
+| D · AI image mode | An authorized image request produces a Media Library attachment, and the native widget stores its attachment ID and alt text. A simulated failure leaves its Image widget empty. |
+| E · Media Library reuse | Five subjects match distinct existing attachments with generation disabled. Manually selected media also survives an unavailable generated image in the same draft. |
+| F · Elementor editor | The browser test opens the generated draft in Elementor, selects an existing Media Library image, saves and reloads the editor, and checks the rendered draft. |
+
+The integration suite also exercised editable alternatives for Image Box, Call to Action, Slides and galleries. The Blog Writer and SEO Optimizer regression suites covered local metadata, Rank Math and Yoast configurations. Live OpenAI generation and browser coverage outside the recorded configuration remain pending.
 
 ### Recorded Create Page validation in 1.3.4
 
