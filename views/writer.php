@@ -4,15 +4,17 @@ use CortAIStudio\Settings;
 use CortAIStudio\Usage;
 
 defined('ABSPATH') || exit;
+
+$module_header = [
+    'title' => __('AI Blog Writer', 'cort-ai-studio'),
+    'description' => __('Create a WordPress draft from a brief and your website content profile.', 'cort-ai-studio'),
+    'icon' => 'edit',
+    'accent' => 'violet',
+];
 ?>
-<div class="wrap cort-ai" data-cort-ai-writer>
-    <header class="cort-ai-page-heading">
-        <div>
-            <h1><?php esc_html_e('AI Blog Writer', 'cort-ai-studio'); ?></h1>
-            <p><?php esc_html_e('Create a WordPress draft from a brief and your website content profile.', 'cort-ai-studio'); ?></p>
-        </div>
-        <a href="<?php echo esc_url($this->url('dashboard')); ?>"><?php esc_html_e('Dashboard', 'cort-ai-studio'); ?></a>
-    </header>
+<hr class="wp-header-end">
+<div class="wrap cort-ai cort-ai-module" data-cort-ai-writer>
+    <?php require __DIR__ . '/module-header.php'; ?>
 
     <?php if (!$configured) : ?>
         <p class="cort-ai-notice" role="status">
@@ -24,26 +26,29 @@ defined('ABSPATH') || exit;
     <?php endif; ?>
     <noscript><p class="cort-ai-notice"><?php esc_html_e('Enable JavaScript to use the article writer.', 'cort-ai-studio'); ?></p></noscript>
 
-    <section class="cort-ai-card cort-ai-run" data-run hidden aria-label="<?php esc_attr_e('Generation status', 'cort-ai-studio'); ?>">
-        <div class="cort-ai-run-head">
+    <section class="cort-ai-card cort-ai-run cort-ai-result" data-run hidden aria-label="<?php esc_attr_e('Generation status', 'cort-ai-studio'); ?>">
+        <div class="cort-ai-run-head cort-ai-result-head cort-ai-card--dark">
             <div class="cort-ai-status-line" role="status">
                 <span class="cort-ai-spinner" data-spinner hidden aria-hidden="true"></span>
-                <h2 data-stage></h2>
+                <h2 class="cort-ai-pill cort-ai-pill--state" data-stage></h2>
             </div>
             <div class="cort-ai-actions">
                 <button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume generation', 'cort-ai-studio'); ?></button>
                 <button type="button" class="button" data-stop hidden><?php esc_html_e('Cancel generation', 'cort-ai-studio'); ?></button>
             </div>
         </div>
+        <progress class="cort-ai-progress" data-progress aria-label="<?php esc_attr_e('Article generation progress', 'cort-ai-studio'); ?>" hidden></progress>
         <p data-run-message hidden></p>
         <p data-error class="cort-ai-notice cort-ai-notice--error" role="alert" hidden></p>
-        <div data-result hidden></div>
+        <div class="cort-ai-result-body" data-result hidden></div>
     </section>
 
     <form method="post" data-writer-form data-configured="<?php echo $configured ? 'yes' : 'no'; ?>" autocomplete="off">
         <div class="cort-ai-writer-grid">
             <section class="cort-ai-card">
-                <div class="cort-ai-section-heading"><h2><?php esc_html_e('Article brief', 'cort-ai-studio'); ?></h2></div>
+                <div class="cort-ai-section-heading">
+                    <h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-media-document" aria-hidden="true"></span><?php esc_html_e('Article brief', 'cort-ai-studio'); ?></h2>
+                </div>
                 <div class="cort-ai-fields">
                     <div class="cort-ai-field cort-ai-full">
                         <label for="cort-topic"><?php esc_html_e('Blog post topic', 'cort-ai-studio'); ?></label>
@@ -82,7 +87,9 @@ defined('ABSPATH') || exit;
             </section>
 
             <section class="cort-ai-card">
-                <div class="cort-ai-section-heading"><h2><?php esc_html_e('Generation options', 'cort-ai-studio'); ?></h2></div>
+                <div class="cort-ai-section-heading">
+                    <h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-admin-settings" aria-hidden="true"></span><?php esc_html_e('Generation options', 'cort-ai-studio'); ?></h2>
+                </div>
                 <div class="cort-ai-fields">
                     <div class="cort-ai-field">
                         <label for="cort-model"><?php esc_html_e('AI model', 'cort-ai-studio'); ?></label>
@@ -99,7 +106,7 @@ defined('ABSPATH') || exit;
                         <label><input type="checkbox" name="external"> <?php esc_html_e('Include external links with web research', 'cort-ai-studio'); ?></label>
                     </fieldset>
                     <fieldset class="cort-ai-checks cort-ai-full" <?php disabled(!$uploads); ?>>
-                        <legend><?php esc_html_e('Images', 'cort-ai-studio'); ?></legend>
+                        <legend><?php esc_html_e('Image generation', 'cort-ai-studio'); ?></legend>
                         <label><input type="checkbox" name="featured"> <?php esc_html_e('Generate featured image', 'cort-ai-studio'); ?></label>
                         <label><input type="checkbox" name="content_images"> <?php esc_html_e('Generate content images', 'cort-ai-studio'); ?></label>
                         <div class="cort-ai-field" data-count-field hidden>
@@ -122,7 +129,7 @@ defined('ABSPATH') || exit;
             </section>
         </div>
 
-        <div class="cort-ai-submit">
+        <div class="cort-ai-submit cort-ai-card cort-ai-action-bar">
             <button type="submit" data-generate class="button button-primary button-hero" disabled>
                 <?php esc_html_e('Generate Article', 'cort-ai-studio'); ?>
             </button>

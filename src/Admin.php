@@ -47,11 +47,17 @@ final class Admin
         if (!in_array($screen, $this->screens, true)) {
             return;
         }
-        wp_enqueue_style('cort-ai-studio-admin', plugins_url('assets/admin.css', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION);
         if ($screen === $this->screens['dashboard']) {
+            self::styles();
+            $file = 'assets/dashboard.css';
+            wp_enqueue_style('cort-ai-studio-dashboard', plugins_url($file, CORT_AI_STUDIO_FILE),
+                ['cort-ai-studio-admin', 'dashicons'], CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $file));
             return;
         }
-        wp_enqueue_script('cort-ai-studio-admin', plugins_url('assets/admin.js', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION, true);
+        self::module_styles();
+        $script = 'assets/admin.js';
+        wp_enqueue_script('cort-ai-studio-admin', plugins_url($script, CORT_AI_STUDIO_FILE), [],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $script), true);
         $efforts = [];
         foreach (Settings::models() as $model => $label) {
             $efforts[$model] = Settings::efforts($model);
@@ -100,6 +106,21 @@ final class Admin
         );
     }
 
+    public static function styles(): void
+    {
+        $file = 'assets/admin.css';
+        wp_enqueue_style('cort-ai-studio-admin', plugins_url($file, CORT_AI_STUDIO_FILE), [],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $file));
+    }
+
+    public static function module_styles(): void
+    {
+        self::styles();
+        $file = 'assets/admin-modules.css';
+        wp_enqueue_style('cort-ai-studio-modules', plugins_url($file, CORT_AI_STUDIO_FILE),
+            ['cort-ai-studio-admin', 'dashicons'], CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $file));
+    }
+
     public function dashboard(): void
     {
         $this->require_writer();
@@ -110,6 +131,13 @@ final class Admin
         $scope = $admin ? null : get_current_user_id();
         $metrics = $ready ? $this->jobs->metrics($scope) : [];
         $history = $ready ? $this->jobs->recent($scope) : [];
+        $can_build_pages = PageBuilder\Module::can_edit();
+        $page_metrics = [];
+        if ($can_build_pages) {
+            $repository = new PageBuilder\Repository();
+            if ($repository->ready()) $page_metrics = $repository->metrics($scope);
+        }
+        $seo_saves = SeoOptimizer\Changes::saved_count($scope);
         require dirname(__DIR__) . '/views/dashboard.php';
     }
 

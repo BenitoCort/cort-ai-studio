@@ -128,7 +128,13 @@ final class Repository
         global $wpdb;
         $table = $this->table();
         $where = $user ? $wpdb->prepare(' WHERE user_id = %d', $user) : '';
-        return $wpdb->get_row("SELECT COUNT(*) AS operations, SUM(input_tokens + output_tokens) AS tokens, SUM(estimated_usd) AS cost FROM $table$where", ARRAY_A) ?: [];
+        return $wpdb->get_row("SELECT COUNT(*) AS operations,
+            COUNT(DISTINCT CASE WHEN operation = 'create' AND status = 'applied' AND page_id > 0 THEN page_id END) AS pages,
+            SUM(input_tokens + output_tokens) AS tokens,
+            SUM(estimated_usd) AS cost,
+            SUM(images) AS images,
+            SUM(usage_incomplete) AS incomplete
+            FROM $table$where", ARRAY_A) ?: [];
     }
 
     private function read(?array $row): ?array

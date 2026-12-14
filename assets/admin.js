@@ -92,6 +92,7 @@
     const run = writer.querySelector('[data-run]');
     const stage = run.querySelector('[data-stage]');
     const spinner = run.querySelector('[data-spinner]');
+    const progress = run.querySelector('[data-progress]');
     const resume = run.querySelector('[data-resume]');
     const stop = run.querySelector('[data-stop]');
     const runMessage = run.querySelector('[data-run-message]');
@@ -169,6 +170,13 @@
         runMessage.textContent = value;
     }
 
+    function showStage(text, tone, working = false) {
+        stage.textContent = text;
+        stage.dataset.tone = tone;
+        spinner.hidden = !working;
+        progress.hidden = !working;
+    }
+
     function postLink(url, label, primary) {
         const link = make('a', label, primary ? 'button button-primary' : 'button');
         const parsed = new URL(url, window.location.href);
@@ -183,11 +191,17 @@
         return link;
     }
 
-    function addDetails(items) {
-        const list = make('dl', '', 'cort-ai-result-details');
-        items.forEach(([label, value]) => {
-            const group = make('div');
-            group.append(make('dt', label), make('dd', value));
+    function addDetails(items, metrics = false) {
+        const list = make('dl', '', metrics ? 'cort-ai-result-details cort-ai-result-stats' : 'cort-ai-result-details');
+        items.forEach(([label, value, icon]) => {
+            const group = make('div', '', metrics ? 'cort-ai-card cort-ai-stat-card' : '');
+            const title = make('dt', label);
+            if (icon) {
+                const glyph = make('span', '', 'cort-ai-icon dashicons dashicons-' + icon);
+                glyph.setAttribute('aria-hidden', 'true');
+                title.prepend(glyph);
+            }
+            group.append(title, make('dd', value, metrics ? 'cort-ai-stat-value' : ''));
             list.append(group);
         });
         resultPanel.append(list);
@@ -196,7 +210,8 @@
     function drawResult() {
         resultPanel.replaceChildren();
         if (job.post) {
-            resultPanel.append(make('h3', job.post.title), make('p', labels.draft_with_status + ' · ' + job.post.status));
+            const article = make('div', '', 'cort-ai-inset cort-ai-draft-result');
+            article.append(make('h3', job.post.title), make('p', labels.draft_with_status + ' · ' + job.post.status));
             const links = make('div', '', 'cort-ai-actions cort-ai-post-links');
             if (job.post.edit_url) {
                 const edit = postLink(job.post.edit_url, labels.edit, true);
@@ -206,22 +221,25 @@
                 const preview = postLink(job.post.preview_url, labels.preview, false);
                 if (preview) links.append(preview);
             }
-            resultPanel.append(links);
+            article.append(links);
+            resultPanel.append(article);
         } else if (job.draft_saved) {
             resultPanel.append(make('p', labels.draft_unavailable));
         }
 
         const usage = job.usage;
         addDetails([
-            [labels.tokens_in, number.format(usage.input_tokens)],
-            [labels.tokens_out, number.format(usage.output_tokens)],
-            [labels.images, number.format(usage.images)],
-            [labels.web, number.format(usage.web_calls)],
-            [labels.cost, usd.format(usage.estimated_usd)],
-        ]);
+            [labels.tokens_in, number.format(usage.input_tokens), 'performance'],
+            [labels.tokens_out, number.format(usage.output_tokens), 'performance'],
+            [labels.images, number.format(usage.images), 'images-alt2'],
+            [labels.web, number.format(usage.web_calls), 'admin-site'],
+            [labels.cost, usd.format(usage.estimated_usd), 'money-alt'],
+        ], true);
 
         if (usage.usage_incomplete) {
-            resultPanel.append(make('p', labels.usage_partial, 'description'));
+            const note = make('p', labels.usage_partial, 'cort-ai-notice');
+            note.dataset.tone = 'warning';
+            resultPanel.append(note);
         }
         if (job.warnings.length) {
             const list = make('ul', '', 'cort-ai-warnings');
@@ -253,8 +271,8 @@
         }
         run.hidden = false;
         const active = job.status === 'running';
-        spinner.hidden = !active || !loop;
-        stage.textContent = active ? job.stage : (labels[job.status] || labels.failed);
+        const tone = {running: 'info', complete: 'success', partial: 'warning', failed: 'danger'};
+        showStage(active ? job.stage : (labels[job.status] || labels.failed), tone[job.status] || 'neutral', active && Boolean(loop));
         if (active) {
             resultPanel.hidden = true;
             setMessage(job.pause || (job.draft_saved ? labels.draft_saved : '') || (!loop ? labels.resume_available : ''));
@@ -314,8 +332,7 @@
         resultPanel.hidden = true;
         showError('');
         setMessage('');
-        spinner.hidden = false;
-        stage.textContent = labels.request;
+        showStage(labels.request, 'info', true);
         run.scrollIntoView({block: 'nearest'});
         try {
             requestId ||= newRequestId();
@@ -324,8 +341,7 @@
             draw();
             if (!job.pause) begin();
         } catch (error) {
-            spinner.hidden = true;
-            stage.textContent = labels.failed;
+            showStage(labels.failed, 'danger');
             showError(error.message);
             if (!error.retryable) requestId = null;
         } finally {
@@ -356,7 +372,7 @@
         job = current.job;
         draw();
     }).catch((error) => {
-        stage.textContent = labels.failed;
+        showStage(labels.failed, 'danger');
         showError(error.message);
     }).finally(() => {
         submitting = false;

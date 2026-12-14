@@ -13,6 +13,20 @@ final class Changes
 
     public function __construct(private Analyzer $analyzer) {}
 
+    public static function saved_count(?int $user): ?int
+    {
+        global $wpdb;
+        $sql = "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key LIKE %s";
+        $args = [$wpdb->esc_like(self::BACKUP_PREFIX) . '%'];
+        if ($user !== null) {
+            // The backup begins with its timestamp and approving user, before any user-authored values.
+            $sql .= ' AND meta_value REGEXP %s';
+            $args[] = '^a:[0-9]+:[{]s:2:"at";i:[0-9]+;s:4:"user";i:' . $user . ';';
+        }
+        $count = $wpdb->get_var($wpdb->prepare($sql, $args));
+        return is_numeric($count) ? (int) $count : null;
+    }
+
     public function apply(int $id, array $input): array|WP_Error
     {
         if (($input['approved'] ?? null) !== true) return Fields::error('approval', __('Approve the selected changes before saving.', 'cort-ai-studio'));

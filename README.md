@@ -65,6 +65,10 @@ Las etapas de texto y búsqueda solicitan el modo de ejecución en segundo plano
 
 El código PHP usa el namespace `CortAIStudio`. La activación crea una tabla con el prefijo de cada sitio para rastrear y recuperar operaciones. Las llamadas a OpenAI pasan por `OpenAI`. Los modelos y los idiomas de contenido se registran en `Settings`. Los módulos nuevos pueden registrarse en `Plugin::boot()` con rutas y permisos propios.
 
+La base visual de wp-admin vive en `assets/admin.css` bajo `.cort-ai`. Las pantallas secundarias comparten encabezados, formularios, tablas, estados y resultados mediante `assets/admin-modules.css`. La cuadrícula y el encabezado del Dashboard se definen en `assets/dashboard.css`. [Sistema visual y componentes de wp-admin](docs/admin-ui.md).
+
+El Dashboard cuenta páginas aprobadas y guardados de SEO con respaldo. Los totales de imágenes, tokens y costo usan los registros de AI Blog Writer y AI Page Builder disponibles para la cuenta. El consumo de AI SEO Optimizer se consulta por documento en su pantalla.
+
 Para trabajar en el código, copia el directorio `cort-ai-studio` a `wp-content/plugins` de un entorno de desarrollo. La carpeta completa es la raíz que debes conservar al empaquetar el ZIP. El plugin carga PHP, JavaScript y CSS directamente desde sus archivos y funciona con la instalación estándar de WordPress.
 
 El paquete instalable se genera en `dist/cort-ai-studio-<versión>.zip` con una carpeta raíz `cort-ai-studio/`. Incluye `cort-ai-studio.php`, `README.md`, `readme.txt` y los directorios `assets`, `docs`, `src` y `views`. Los archivos de pruebas permanecen en el repositorio.

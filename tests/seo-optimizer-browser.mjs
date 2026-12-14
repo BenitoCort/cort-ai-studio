@@ -57,6 +57,8 @@ try {
     assert.equal(await control('generate-images').isEnabled(), true);
     assert.equal(requests[1].images.length, 20);
     assert.equal(await control('images').locator('[data-state="generated"]').count(), 19);
+    assert.equal(await control('image-meter').isVisible(), true);
+    assert.deepEqual(await control('image-meter').evaluate((meter) => [meter.value, meter.max]), [20, 20]);
     const failed = rows.filter({has: page.locator('[data-state="failed"]')});
     assert.equal(await failed.count(), 1);
     const failedId = await failed.getAttribute('data-image');
@@ -90,6 +92,8 @@ try {
 
     await page.setViewportSize({width: 390, height: 844});
     assert.ok(await control('image-table').isVisible());
+    assert.equal(await rows.first().evaluate((row) => getComputedStyle(row).display), 'grid');
+    assert.ok(await rows.first().getByRole('combobox', {name: /^Save scope/}).isVisible());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Image Manager causes horizontal page overflow.');
     assert.deepEqual(errors, []);
     console.log('PASS browser selection, standalone and twenty-image generation, per-row failure, retry, visual model independence and approved save');

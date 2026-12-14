@@ -1,6 +1,7 @@
 <?php
 namespace CortAIStudio\SeoOptimizer;
 
+use CortAIStudio\Admin;
 use CortAIStudio\OpenAI;
 use CortAIStudio\Plugin;
 use CortAIStudio\Settings;
@@ -53,9 +54,13 @@ final class Module
     public function assets(string $screen): void
     {
         if ($screen !== $this->screen || !Plugin::can_write()) return;
-        wp_enqueue_style('cort-ai-studio-admin', plugins_url('assets/admin.css', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION);
-        wp_enqueue_style('cort-ai-seo', plugins_url('assets/seo-optimizer.css', CORT_AI_STUDIO_FILE), ['cort-ai-studio-admin'], CORT_AI_STUDIO_VERSION);
-        wp_enqueue_script('cort-ai-seo', plugins_url('assets/seo-optimizer.js', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION, true);
+        Admin::module_styles();
+        $style = 'assets/seo-optimizer.css';
+        $script = 'assets/seo-optimizer.js';
+        wp_enqueue_style('cort-ai-seo', plugins_url($style, CORT_AI_STUDIO_FILE), ['cort-ai-studio-modules'],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $style));
+        wp_enqueue_script('cort-ai-seo', plugins_url($script, CORT_AI_STUDIO_FILE), [],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $script), true);
         $config = [
             'root' => rest_url(self::ROUTE . '/'), 'nonce' => wp_create_nonce('wp_rest'), 'limits' => Fields::LIMITS,
             'altLimit' => Fields::ALT_LIMIT, 'imageModelKey' => 'cort-ai-seo-image-model-' . get_current_user_id(),
@@ -102,6 +107,7 @@ final class Module
                 'decorativeSuggestion' => __('Suggested as decorative', 'cort-ai-studio'),
                 'missing' => __('Missing or unhelpful alt text', 'cort-ai-studio'),
                 'current' => __('Current alt', 'cort-ai-studio'),
+                'location' => __('Location', 'cort-ai-studio'),
                 'libraryAlt' => __('Media Library alt', 'cort-ai-studio'),
                 'scope' => __('Save scope', 'cort-ai-studio'),
                 'choose' => __('Choose save scope', 'cort-ai-studio'),

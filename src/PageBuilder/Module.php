@@ -1,6 +1,7 @@
 <?php
 namespace CortAIStudio\PageBuilder;
 
+use CortAIStudio\Admin;
 use CortAIStudio\Images;
 use CortAIStudio\OpenAI;
 use CortAIStudio\Settings;
@@ -15,6 +16,7 @@ final class Module
     private ElementorAdapter $adapter;
     private Service $service;
     private string $screen = '';
+    private string $coming_soon_screen = '';
     private ?array $rendered_preview = null;
 
     public function __construct(private Settings $settings, OpenAI $api)
@@ -49,14 +51,17 @@ final class Module
     public function menu(): void
     {
         $this->screen = (string) add_submenu_page('cort-ai-studio', 'AI Page Builder', 'AI Page Builder', 'edit_others_pages', self::PAGE, [$this, 'page'], 2);
-        add_submenu_page('cort-ai-studio', __('Coming Soon', 'cort-ai-studio'), __('Coming Soon', 'cort-ai-studio'), 'edit_others_posts', 'cort-ai-studio-coming-soon', [$this, 'coming_soon'], 3);
+        $this->coming_soon_screen = (string) add_submenu_page('cort-ai-studio', __('Coming Soon', 'cort-ai-studio'), __('Coming Soon', 'cort-ai-studio'), 'edit_others_posts', 'cort-ai-studio-coming-soon', [$this, 'coming_soon'], 3);
     }
 
     public function assets(string $screen): void
     {
+        if ($screen !== $this->screen && $screen !== $this->coming_soon_screen) return;
+        Admin::module_styles();
         if ($screen !== $this->screen) return;
-        wp_enqueue_style('cort-ai-studio-admin', plugins_url('assets/admin.css', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION);
-        wp_enqueue_style('cort-ai-page-builder', plugins_url('assets/page-builder.css', CORT_AI_STUDIO_FILE), ['cort-ai-studio-admin'], CORT_AI_STUDIO_VERSION);
+        $style = 'assets/page-builder.css';
+        wp_enqueue_style('cort-ai-page-builder', plugins_url($style, CORT_AI_STUDIO_FILE), ['cort-ai-studio-modules'],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $style));
         if (current_user_can('upload_files')) wp_enqueue_media();
         $script = 'assets/page-builder.js';
         $script_version = CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $script);
@@ -134,20 +139,35 @@ final class Module
     public function coming_soon(): void
     {
         if (!\CortAIStudio\Plugin::can_write()) wp_die(esc_html__('Access denied.', 'cort-ai-studio'));
-        echo '<div class="wrap"><h1>Cort AI Studio · ' . esc_html__('Coming Soon', 'cort-ai-studio') . '</h1><p>' . esc_html__('More AI-powered WordPress tools are coming soon.', 'cort-ai-studio') . '</p></div>';
+        require dirname(__DIR__, 2) . '/views/coming-soon.php';
     }
 
-    public function dashboard(): void
+    public function dashboard(?array $metrics = null): void
     {
-        if (!self::can_edit() || !$this->repository->ready()) return;
-        $scope = current_user_can('manage_options') ? null : get_current_user_id();
-        $metrics = $this->repository->metrics($scope);
+        if (!self::can_edit()) return;
+        if ($metrics === null) {
+            if (!$this->repository->ready()) return;
+            $metrics = $this->repository->metrics(current_user_can('manage_options') ? null : get_current_user_id());
+        }
+        if (!$metrics) return;
         ?>
-        <section class="cort-ai-card" style="margin-top:15px">
-            <div class="cort-ai-section-heading"><h2>AI Page Builder</h2>
-                <p><?php echo esc_html(sprintf(__('Operations: %1$s · Tokens: %2$s · Estimated USD: %3$s', 'cort-ai-studio'), number_format_i18n((int) ($metrics['operations'] ?? 0)), number_format_i18n((int) ($metrics['tokens'] ?? 0)), Usage::dollars((float) ($metrics['cost'] ?? 0)))); ?></p>
+        <section class="cort-ai-card cort-ai-dashboard-side-card" aria-labelledby="cort-ai-dashboard-page-activity">
+            <div class="cort-ai-info">
+                <span class="cort-ai-icon dashicons dashicons-layout" data-accent="blue" aria-hidden="true"></span>
+                <h2 id="cort-ai-dashboard-page-activity"><?php esc_html_e('Page Builder activity', 'cort-ai-studio'); ?></h2>
             </div>
-            <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=' . self::PAGE)); ?>"><?php esc_html_e('Open Page Builder and operation history', 'cort-ai-studio'); ?></a>
+            <dl class="cort-ai-dashboard-details">
+                <dt><?php esc_html_e('Operations', 'cort-ai-studio'); ?></dt>
+                <dd><?php echo esc_html(number_format_i18n((int) $metrics['operations'])); ?></dd>
+                <dt><?php esc_html_e('Measured tokens', 'cort-ai-studio'); ?></dt>
+                <dd><?php echo esc_html(number_format_i18n((int) $metrics['tokens'])); ?></dd>
+                <dt><?php esc_html_e('Estimated cost', 'cort-ai-studio'); ?></dt>
+                <dd><?php echo esc_html(Usage::dollars((float) $metrics['cost'])); ?></dd>
+            </dl>
+            <a class="button cort-ai-button" href="<?php echo esc_url(admin_url('admin.php?page=' . self::PAGE)); ?>">
+                <?php esc_html_e('Open operation history', 'cort-ai-studio'); ?>
+                <span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span>
+            </a>
         </section>
         <?php
     }

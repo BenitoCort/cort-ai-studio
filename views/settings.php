@@ -3,15 +3,17 @@ use CortAIStudio\Settings;
 use CortAIStudio\Usage;
 
 defined('ABSPATH') || exit;
+
+$module_header = [
+    'title' => __('Settings', 'cort-ai-studio'),
+    'description' => __('Set up OpenAI and define your editorial preferences.', 'cort-ai-studio'),
+    'icon' => 'admin-settings',
+    'accent' => 'slate',
+];
 ?>
-<div class="wrap cort-ai">
-    <header class="cort-ai-page-heading">
-        <div>
-            <h1><?php esc_html_e('Settings', 'cort-ai-studio'); ?></h1>
-            <p><?php esc_html_e('Set up OpenAI and define your editorial preferences.', 'cort-ai-studio'); ?></p>
-        </div>
-        <a href="<?php echo esc_url($this->url('dashboard')); ?>"><?php esc_html_e('Dashboard', 'cort-ai-studio'); ?></a>
-    </header>
+<hr class="wp-header-end">
+<div class="wrap cort-ai cort-ai-module">
+    <?php require __DIR__ . '/module-header.php'; ?>
     <?php if ($saved === 'success') : ?>
         <p class="cort-ai-notice cort-ai-notice--success" role="status"><?php esc_html_e('Settings saved.', 'cort-ai-studio'); ?></p>
     <?php elseif ($saved === 'key_error') : ?>
@@ -26,7 +28,9 @@ defined('ABSPATH') || exit;
 
         <div class="cort-ai-settings-grid">
             <section class="cort-ai-card cort-ai-settings-api">
-                <div class="cort-ai-section-heading"><h2><?php esc_html_e('OpenAI connection', 'cort-ai-studio'); ?></h2></div>
+                <div class="cort-ai-section-heading">
+                    <h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-admin-plugins" data-accent="slate" aria-hidden="true"></span><?php esc_html_e('OpenAI connection', 'cort-ai-studio'); ?></h2>
+                </div>
                 <div class="cort-ai-fields">
                     <div class="cort-ai-field cort-ai-full">
                         <label for="cort-api-key"><?php esc_html_e('OpenAI API key', 'cort-ai-studio'); ?></label>
@@ -55,7 +59,7 @@ defined('ABSPATH') || exit;
                     <button type="button" class="button" data-test <?php disabled(!$configured); ?>>
                         <?php esc_html_e('Test Connection', 'cort-ai-studio'); ?>
                     </button>
-                    <p class="cort-ai-connection" data-connection data-state="<?php echo esc_attr($connection['state']); ?>" role="status">
+                    <p class="cort-ai-connection cort-ai-pill cort-ai-pill--state" data-connection data-state="<?php echo esc_attr($connection['state']); ?>" role="status">
                         <?php echo esc_html($connection['label']); ?>
                     </p>
                     <p class="description"><?php esc_html_e('Save changes before testing the selected model.', 'cort-ai-studio'); ?></p>
@@ -64,8 +68,13 @@ defined('ABSPATH') || exit;
 
             <section class="cort-ai-card">
                 <div class="cort-ai-section-heading">
-                    <h2><?php esc_html_e('Images and spending', 'cort-ai-studio'); ?></h2>
-                    <p><?php echo esc_html(Settings::IMAGE_MODEL); ?></p>
+                    <div class="cort-ai-info">
+                        <span class="cort-ai-icon dashicons dashicons-images-alt2" data-accent="slate" aria-hidden="true"></span>
+                        <div>
+                            <h2><?php esc_html_e('Images and spending', 'cort-ai-studio'); ?></h2>
+                            <p><?php echo esc_html(Settings::IMAGE_MODEL); ?></p>
+                        </div>
+                    </div>
                 </div>
                 <div class="cort-ai-fields">
                     <div class="cort-ai-field">
@@ -93,7 +102,7 @@ defined('ABSPATH') || exit;
 
         <section class="cort-ai-card">
             <div class="cort-ai-section-heading">
-                <h2><?php esc_html_e('Website Content Profile', 'cort-ai-studio'); ?></h2>
+                <h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-id-alt" data-accent="slate" aria-hidden="true"></span><?php esc_html_e('Website Content Profile', 'cort-ai-studio'); ?></h2>
                 <p><?php esc_html_e('Use confirmed business details that can be sent to OpenAI when drafting an article.', 'cort-ai-studio'); ?></p>
             </div>
             <div class="cort-ai-fields">
@@ -118,8 +127,8 @@ defined('ABSPATH') || exit;
             </div>
         </section>
 
-        <details class="cort-ai-card cort-ai-pricing">
-            <summary><?php esc_html_e('Cost estimate rates', 'cort-ai-studio'); ?></summary>
+        <details class="cort-ai-card cort-ai-pricing cort-ai-disclosure">
+            <summary><span class="cort-ai-icon dashicons dashicons-money-alt" data-accent="slate" aria-hidden="true"></span><?php esc_html_e('Cost estimate rates', 'cort-ai-studio'); ?></summary>
             <p>
                 <?php esc_html_e('Values are in USD. Image planning estimates are used before generation and when image usage is unavailable.', 'cort-ai-studio'); ?>
                 <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener noreferrer"><?php esc_html_e('OpenAI pricing', 'cort-ai-studio'); ?></a>
@@ -138,6 +147,6 @@ defined('ABSPATH') || exit;
             </div>
         </details>
 
-        <div class="cort-ai-submit"><?php submit_button(__('Save settings', 'cort-ai-studio'), 'primary', 'submit', false); ?></div>
+        <div class="cort-ai-submit cort-ai-card cort-ai-action-bar"><?php submit_button(__('Save settings', 'cort-ai-studio'), 'primary', 'submit', false); ?></div>
     </form>
 </div>

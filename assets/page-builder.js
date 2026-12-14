@@ -4,6 +4,8 @@
     const root = document.querySelector('[data-page-builder]');
     if (!config || !root) return;
     const labels = config.strings;
+    const tones = {generating: 'info', applying: 'info', restoring: 'info', preview: 'info',
+        applied: 'success', restored: 'success', failed: 'danger', conflict: 'warning'};
     const find = (name) => root.querySelector(`[data-${name}]`);
     const form = find('pb-form');
     const fieldset = find('form-fields');
@@ -127,6 +129,7 @@
         find('current-proposal').hidden = !unfinished();
         find('apply').disabled = busy || operation?.status !== 'preview' || !operation.reviewed || !find('approval').checked;
         find('restore').disabled = busy || !operation?.can_restore || !find('restore-approval').checked;
+        find('progress').hidden = !active(operation) || !(busy || loop);
         for (const name of ['discard', 'resume', 'refresh', 'load-preview']) find(name).disabled = busy || (name === 'resume' && Boolean(loop));
     }
     function adapt() {
@@ -264,6 +267,7 @@
         if (!operation) { lock(); return; }
         find('result').hidden = false;
         find('stage').textContent = labels[operation.status] || operation.status;
+        find('stage').dataset.tone = tones[operation.status] || 'neutral';
         find('summary').textContent = operation.pause || operation.summary || operation.stage_label || operation.stage;
         const placeholders = find('image-placeholders');
         const images = operation.image_placeholders;
@@ -314,7 +318,20 @@
         find('warnings').replaceChildren(...operation.warnings.map((warning) => node('li', warning)));
         if (operation.usage.usage_incomplete) find('warnings').append(node('li', labels.partial_usage));
         find('warnings').hidden = !find('warnings').children.length;
-        find('usage').replaceChildren(...[['Input tokens', number.format(operation.usage.input_tokens)], ['Output tokens', number.format(operation.usage.output_tokens)], ['Images', number.format(operation.usage.images)], ['Estimated cost', usd.format(operation.usage.estimated_usd)]].map(([label, value]) => { const div = node('div'); div.append(node('dt', label), node('dd', value)); return div; }));
+        const usage = [
+            ['Input tokens', number.format(operation.usage.input_tokens)],
+            ['Output tokens', number.format(operation.usage.output_tokens)],
+            ['Images', number.format(operation.usage.images)],
+            ['Estimated cost', usd.format(operation.usage.estimated_usd)],
+        ];
+        find('usage').replaceChildren(...usage.map(([label, value]) => {
+            const card = node('div');
+            card.className = 'cort-ai-card cort-ai-stat-card';
+            const metric = node('dd', value);
+            metric.className = 'cort-ai-stat-value';
+            card.append(node('dt', label), metric);
+            return card;
+        }));
         find('changes').replaceChildren(...operation.changes.map((change) => { const li = node('li', `${change.action} · ${change.element} · ${change.field || change.label || ''}`); if (change.before !== undefined) { li.append(node('pre', `Before: ${change.before}`), node('pre', `After: ${change.after}`)); } return li; }));
         const preview = operation.status === 'preview';
         find('preview-panel').hidden = !preview;
@@ -360,6 +377,7 @@
         status = result;
         current = result.current;
         const availability = result.elementor;
+        find('availability').dataset.tone = availability.supported ? 'info' : 'warning';
         const providers = availability.providers || {};
         const providerText = [providers.pro_elements?.detected ? `PRO Elements ${providers.pro_elements.version}` : '', providers.elementor_pro?.detected ? `Elementor Pro ${providers.elementor_pro.version}` : ''].filter(Boolean);
         find('availability').textContent = [availability.message, availability.version ? `Elementor ${availability.version}` : '', ...providerText].filter(Boolean).join(' · ');
@@ -371,9 +389,23 @@
         find('unsupported-features').replaceChildren(...[...(availability.unsupported_features || []), ...compatible.filter((widget) => widget.limitations).map((widget) => `${widget.title}: ${widget.limitations}`)].map((text) => node('li', text)));
         find('other-widgets').replaceChildren(...catalog.filter((widget) => !widget.authoring).map((widget) => node('li', `${widget.title} (${widget.name}): ${widget.reason}${widget.fallback ? ` Alternative: ${widget.fallback}.` : ''}`)));
         find('compatibility-panel').hidden = false;
+        find('history-empty').hidden = result.history.length > 0;
+        find('history-table').hidden = !result.history.length;
         find('history').replaceChildren(...result.history.map((item) => {
             const tr = node('tr');
-            for (const [main, small] of [[item.title, item.created_at + ' UTC'], [item.operation, item.status], [item.model, `${item.usage.input_tokens} / ${item.usage.output_tokens}`], [String(item.usage.images), usd.format(item.usage.estimated_usd)]]) { const td = node('td', main); td.append(node('small', small)); tr.append(td); }
+            const cells = [[item.title, item.created_at + ' UTC'], [item.operation, item.status],
+                [item.model, item.usage.input_tokens + ' / ' + item.usage.output_tokens],
+                [String(item.usage.images), usd.format(item.usage.estimated_usd)]];
+            cells.forEach(([main, detail], index) => {
+                const cell = node('td', main);
+                const caption = node('small', detail);
+                if (index === 1) {
+                    caption.className = 'cort-ai-pill';
+                    caption.dataset.tone = tones[item.status] || 'neutral';
+                }
+                cell.append(caption);
+                tr.append(cell);
+            });
             const td = node('td', item.backup_id); const button = node('button', 'Review'); button.type = 'button'; button.className = 'button'; button.addEventListener('click', () => { if (busy || loop) return; openOperation(current?.id === item.id ? current : item); find('result').scrollIntoView({block: 'start'}); }); td.append(button); tr.append(td); return tr;
         }));
         lock();

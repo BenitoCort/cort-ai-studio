@@ -170,6 +170,7 @@ final class Jobs
             SUM(CASE WHEN post_id > 0 THEN 1 ELSE 0 END) AS articles,
             SUM(input_tokens + output_tokens) AS tokens,
             SUM(estimated_usd) AS cost,
+            SUM(images) AS images,
             SUM(usage_incomplete) AS incomplete
             FROM $table$where", ARRAY_A);
         return is_array($row) ? $row : [];

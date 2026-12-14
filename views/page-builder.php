@@ -5,29 +5,36 @@ use CortAIStudio\Settings;
 use CortAIStudio\Usage;
 
 defined('ABSPATH') || exit;
+
+$module_header = [
+    'title' => 'AI Page Builder',
+    'description' => __('Describe a change. Review a real Elementor preview. Apply it when you approve.', 'cort-ai-studio'),
+    'icon' => 'layout',
+    'accent' => 'blue',
+];
 ?>
-<div class="wrap cort-ai cort-pb" data-page-builder>
-    <header class="cort-ai-page-heading">
-        <div><h1>AI Page Builder</h1><p><?php esc_html_e('Describe a change. Review a real Elementor preview. Apply it when you approve.', 'cort-ai-studio'); ?></p></div>
-        <a href="<?php echo esc_url(admin_url('admin.php?page=cort-ai-studio')); ?>"><?php esc_html_e('Dashboard', 'cort-ai-studio'); ?></a>
-    </header>
-    <p class="cort-ai-notice" data-availability role="status"><?php echo esc_html($availability['message']); ?></p>
-    <details class="cort-ai-card cort-pb-compatibility" data-compatibility-panel hidden>
-        <summary><?php esc_html_e('Elementor compatibility and available widgets', 'cort-ai-studio'); ?></summary>
+<hr class="wp-header-end">
+<div class="wrap cort-ai cort-ai-module cort-pb" data-page-builder>
+    <?php require __DIR__ . '/module-header.php'; ?>
+    <p class="cort-ai-notice" data-availability data-tone="<?php echo esc_attr($availability['supported'] ? 'info' : 'warning'); ?>" role="status"><?php echo esc_html($availability['message']); ?></p>
+    <details class="cort-ai-card cort-ai-disclosure cort-pb-compatibility" data-compatibility-panel hidden>
+        <summary><span class="cort-ai-icon dashicons dashicons-screenoptions" data-accent="blue" aria-hidden="true"></span><?php esc_html_e('Elementor compatibility and available widgets', 'cort-ai-studio'); ?></summary>
         <dl class="cort-pb-compatibility-facts" data-compatibility-facts></dl>
         <p class="description"><?php esc_html_e('Generation depends on registered classic widgets and their native controls. Provider names are informational; Atomic is excluded.', 'cort-ai-studio'); ?></p>
         <h3><?php esc_html_e('Available for generation', 'cort-ai-studio'); ?></h3>
         <ul class="cort-pb-widget-list" data-compatible-widgets></ul>
         <h3><?php esc_html_e('Unsupported features and limitations', 'cort-ai-studio'); ?></h3>
         <ul class="cort-pb-widget-list" data-unsupported-features></ul>
-        <details><summary><?php esc_html_e('Other widgets and unavailable contracts', 'cort-ai-studio'); ?></summary><ul class="cort-pb-widget-list" data-other-widgets></ul></details>
+        <details class="cort-ai-disclosure cort-ai-inset"><summary><?php esc_html_e('Other widgets and unavailable contracts', 'cort-ai-studio'); ?></summary><ul class="cort-pb-widget-list" data-other-widgets></ul></details>
     </details>
     <noscript><p><?php esc_html_e('Enable JavaScript to use AI Page Builder.', 'cort-ai-studio'); ?></p></noscript>
     <form data-pb-form>
         <fieldset data-form-fields disabled class="cort-pb-fieldset">
             <div class="cort-ai-writer-grid">
                 <section class="cort-ai-card">
-                    <div class="cort-ai-section-heading"><h2><?php esc_html_e('Page and instructions', 'cort-ai-studio'); ?></h2></div>
+                    <div class="cort-ai-section-heading">
+                        <h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-media-document" data-accent="blue" aria-hidden="true"></span><?php esc_html_e('Page and instructions', 'cort-ai-studio'); ?></h2>
+                    </div>
                     <div class="cort-ai-fields">
                         <div class="cort-ai-field cort-ai-full">
                             <label for="pb-page-search"><?php esc_html_e('Find a page', 'cort-ai-studio'); ?></label>
@@ -84,7 +91,7 @@ defined('ABSPATH') || exit;
                     </div>
                 </section>
                 <section class="cort-ai-card">
-                    <div class="cort-ai-section-heading"><h2><?php esc_html_e('AI and media', 'cort-ai-studio'); ?></h2><p><?php esc_html_e('Generation uses your saved brand profile, OpenAI connection and spending limit.', 'cort-ai-studio'); ?></p></div>
+                    <div class="cort-ai-section-heading"><h2 class="cort-ai-info"><span class="cort-ai-icon dashicons dashicons-images-alt2" data-accent="blue" aria-hidden="true"></span><?php esc_html_e('AI and media', 'cort-ai-studio'); ?></h2><p><?php esc_html_e('Generation uses your saved brand profile, OpenAI connection and spending limit.', 'cort-ai-studio'); ?></p></div>
                     <div class="cort-ai-fields">
                         <div class="cort-ai-field"><label for="pb-model"><?php esc_html_e('Model', 'cort-ai-studio'); ?></label><select id="pb-model" name="model"><?php foreach (Models::for_operation('create') as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['model']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
                         <div class="cort-ai-field"><label for="pb-effort"><?php esc_html_e('Reasoning', 'cort-ai-studio'); ?></label><select id="pb-effort" name="effort"><?php foreach (Models::efforts($settings['model'], 'create') as $id => $label) : ?><option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['effort']); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></div>
@@ -102,7 +109,7 @@ defined('ABSPATH') || exit;
                 </section>
             </div>
             <section class="cort-ai-card cort-pb-analysis" data-analysis hidden><h2><?php esc_html_e('Current page structure', 'cort-ai-studio'); ?></h2><p data-page-info></p><p data-page-issues class="cort-pb-issues"></p><div data-tree></div></section>
-            <div class="cort-ai-submit">
+            <div class="cort-ai-submit cort-ai-card cort-ai-action-bar">
                 <button type="submit" class="button button-primary button-hero" data-generate aria-describedby="cort-pb-generation-status"><?php esc_html_e('Generate / Preview Proposal', 'cort-ai-studio'); ?></button>
                 <p id="cort-pb-generation-status" data-generation-status role="status"><?php esc_html_e('Loading Page Builder. If this message remains, reload the page and check that its JavaScript can run.', 'cort-ai-studio'); ?></p>
                 <button type="button" class="button" data-retry-status hidden><?php esc_html_e('Retry status check', 'cort-ai-studio'); ?></button>
@@ -111,21 +118,46 @@ defined('ABSPATH') || exit;
         </fieldset>
     </form>
     <p class="cort-ai-notice cort-ai-notice--error" data-error role="alert" hidden></p>
-    <section class="cort-ai-card cort-pb-result" data-result hidden aria-live="polite">
-        <div class="cort-ai-section-heading"><h2 data-stage></h2><p data-summary></p></div>
-        <div data-image-placeholders hidden></div>
-        <div data-design-report class="cort-pb-design-report" hidden></div>
-        <div data-usage class="cort-ai-result-details"></div><ul data-warnings class="cort-ai-warnings" hidden></ul>
+    <section class="cort-ai-card cort-ai-result cort-pb-result" data-result hidden aria-live="polite">
+        <div class="cort-ai-section-heading cort-ai-result-head cort-ai-card--dark"><h2 class="cort-ai-pill cort-ai-pill--state" data-stage></h2><p data-summary></p></div>
+        <progress class="cort-ai-progress" data-progress aria-label="<?php esc_attr_e('Page Builder proposal progress', 'cort-ai-studio'); ?>" hidden></progress>
+        <div class="cort-ai-inset" data-image-placeholders hidden></div>
+        <div data-design-report class="cort-pb-design-report cort-ai-inset" hidden></div>
+        <dl data-usage class="cort-ai-result-details cort-ai-result-stats"></dl><ul data-warnings class="cort-ai-warnings" hidden></ul>
         <ol data-changes class="cort-pb-changes"></ol>
         <div class="cort-ai-actions"><button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume / Verify', 'cort-ai-studio'); ?></button><button type="button" class="button" data-discard hidden><?php esc_html_e('Discard proposal', 'cort-ai-studio'); ?></button><button type="button" class="button" data-refresh><?php esc_html_e('Refresh status', 'cort-ai-studio'); ?></button><a class="button" data-edit hidden><?php esc_html_e('Edit in Elementor', 'cort-ai-studio'); ?></a></div>
         <div data-preview-panel hidden>
-            <div class="cort-ai-actions cort-pb-preview-tools"><button type="button" class="button" data-load-preview><?php esc_html_e('Load real Elementor preview', 'cort-ai-studio'); ?></button><a data-preview-link target="_blank" rel="noopener noreferrer"><?php esc_html_e('Open preview in new tab', 'cort-ai-studio'); ?></a><label for="pb-device"><?php esc_html_e('Preview width', 'cort-ai-studio'); ?></label><select id="pb-device" data-device><option value="1280"><?php esc_html_e('Desktop', 'cort-ai-studio'); ?></option><option value="768"><?php esc_html_e('Tablet', 'cort-ai-studio'); ?></option><option value="390"><?php esc_html_e('Mobile', 'cort-ai-studio'); ?></option></select></div>
-            <div class="cort-pb-preview-scroll" data-preview-scroll hidden><iframe title="<?php esc_attr_e('Real Elementor proposal preview', 'cort-ai-studio'); ?>" data-preview-frame width="1280" height="720"></iframe></div>
-            <p class="cort-pb-review-message" data-review-message></p>
-            <label class="cort-pb-approval"><input type="checkbox" data-approval disabled> <?php esc_html_e('I reviewed this preview and approve the listed changes, including any removals.', 'cort-ai-studio'); ?></label>
-            <button type="button" class="button button-primary" data-apply disabled><?php esc_html_e('Apply approved changes', 'cort-ai-studio'); ?></button>
+            <div class="cort-ai-actions cort-pb-preview-tools cort-ai-inset">
+                <button type="button" class="button" data-load-preview><?php esc_html_e('Load real Elementor preview', 'cort-ai-studio'); ?></button>
+                <a class="button" data-preview-link target="_blank" rel="noopener noreferrer"><?php esc_html_e('Open preview in new tab', 'cort-ai-studio'); ?></a>
+                <label for="pb-device"><?php esc_html_e('Preview width', 'cort-ai-studio'); ?></label>
+                <select id="pb-device" data-device><option value="1280"><?php esc_html_e('Desktop', 'cort-ai-studio'); ?></option><option value="768"><?php esc_html_e('Tablet', 'cort-ai-studio'); ?></option><option value="390"><?php esc_html_e('Mobile', 'cort-ai-studio'); ?></option></select>
+            </div>
+            <div class="cort-pb-preview-scroll" data-preview-scroll hidden role="region" aria-label="<?php esc_attr_e('Elementor preview viewport', 'cort-ai-studio'); ?>" tabindex="0"><iframe title="<?php esc_attr_e('Real Elementor proposal preview', 'cort-ai-studio'); ?>" data-preview-frame width="1280" height="720"></iframe></div>
+            <div class="cort-ai-inset cort-pb-decision">
+                <p class="cort-pb-review-message" data-review-message></p>
+                <label class="cort-pb-approval"><input type="checkbox" data-approval disabled> <?php esc_html_e('I reviewed this preview and approve the listed changes, including any removals.', 'cort-ai-studio'); ?></label>
+                <button type="button" class="button button-primary" data-apply disabled><?php esc_html_e('Apply approved changes', 'cort-ai-studio'); ?></button>
+            </div>
         </div>
-        <div data-restore-panel hidden class="cort-pb-restore"><p data-backup></p><label><input type="checkbox" data-restore-approval> <?php esc_html_e('Restore the page structure saved before this operation.', 'cort-ai-studio'); ?></label><button type="button" class="button" data-restore disabled><?php esc_html_e('Restore previous version', 'cort-ai-studio'); ?></button><p class="description"><?php esc_html_e('Restoration is blocked if the page has changed since this operation. Media files remain in Media Library.', 'cort-ai-studio'); ?></p></div>
+        <div data-restore-panel hidden class="cort-pb-restore cort-ai-inset"><p class="cort-ai-pill" data-backup></p><label><input type="checkbox" data-restore-approval> <?php esc_html_e('Restore the page structure saved before this operation.', 'cort-ai-studio'); ?></label><button type="button" class="button" data-restore disabled><?php esc_html_e('Restore previous version', 'cort-ai-studio'); ?></button><p class="description"><?php esc_html_e('Restoration is blocked if the page has changed since this operation. Media files remain in Media Library.', 'cort-ai-studio'); ?></p></div>
     </section>
-    <section class="cort-ai-card cort-pb-history"><div class="cort-ai-section-heading"><h2><?php esc_html_e('Page Builder operation history', 'cort-ai-studio'); ?></h2></div><div class="cort-ai-table-wrap"><table class="widefat striped"><thead><tr><th><?php esc_html_e('Date / page', 'cort-ai-studio'); ?></th><th><?php esc_html_e('Operation / status', 'cort-ai-studio'); ?></th><th><?php esc_html_e('Model / tokens', 'cort-ai-studio'); ?></th><th><?php esc_html_e('Images / USD', 'cort-ai-studio'); ?></th><th><?php esc_html_e('Backup / review', 'cort-ai-studio'); ?></th></tr></thead><tbody data-history></tbody></table></div></section>
+    <section class="cort-ai-card cort-pb-history" aria-labelledby="cort-pb-history-heading">
+        <div class="cort-ai-section-heading">
+            <h2 class="cort-ai-info" id="cort-pb-history-heading"><span class="cort-ai-icon dashicons dashicons-clock" data-accent="blue" aria-hidden="true"></span><?php esc_html_e('Page Builder operation history', 'cort-ai-studio'); ?></h2>
+        </div>
+        <p class="cort-ai-empty" data-history-empty hidden><?php esc_html_e('Page Builder operations will appear here.', 'cort-ai-studio'); ?></p>
+        <div class="cort-ai-table-wrap" data-history-table role="region" aria-labelledby="cort-pb-history-heading" tabindex="0">
+            <table class="widefat cort-ai-table">
+                <thead><tr>
+                    <th scope="col"><?php esc_html_e('Date / page', 'cort-ai-studio'); ?></th>
+                    <th scope="col"><?php esc_html_e('Operation / status', 'cort-ai-studio'); ?></th>
+                    <th scope="col"><?php esc_html_e('Model / tokens', 'cort-ai-studio'); ?></th>
+                    <th scope="col"><?php esc_html_e('Images / USD', 'cort-ai-studio'); ?></th>
+                    <th scope="col"><?php esc_html_e('Backup / review', 'cort-ai-studio'); ?></th>
+                </tr></thead>
+                <tbody data-history></tbody>
+            </table>
+        </div>
+    </section>
 </div>

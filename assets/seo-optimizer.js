@@ -6,6 +6,7 @@
     if (!root || !config) return;
 
     const s = config.strings;
+    const imageTones = {analyzing: 'info', generated: 'success', saved: 'success', review: 'warning', failed: 'danger'};
     const el = (name) => document.getElementById('cort-seo-' + name);
     const seoFields = Object.keys(config.limits);
     const drafts = new Map();
@@ -148,10 +149,19 @@
     function usage(total, estimate) {
         const IntlNumber = new Intl.NumberFormat();
         const counted = [IntlNumber.format(total.input_tokens), IntlNumber.format(total.output_tokens)].join(' + ');
-        const amounts = [`${s.tokens} · ${counted}`, `${s.cost} · ${money(total.estimated_usd)}`];
-        if (estimate !== undefined) amounts.push(`${s.estimate} · ${money(estimate)}`);
-        if (total.usage_incomplete) amounts.push(s.partial);
-        show('usage', amounts.join('  |  '));
+        const amounts = [[s.tokens, counted], [s.cost, money(total.estimated_usd)]];
+        if (estimate !== undefined) amounts.push([s.estimate, money(estimate)]);
+        const list = el('usage');
+        list.replaceChildren(...amounts.map(([label, amount]) => {
+            const card = node('div');
+            card.className = 'cort-ai-card cort-ai-stat-card';
+            const metric = node('dd', amount);
+            metric.className = 'cort-ai-stat-value';
+            card.append(node('dt', label), metric);
+            return card;
+        }));
+        list.hidden = false;
+        show('usage-note', total.usage_incomplete ? s.partial : '');
     }
 
     function filteredImages() {
@@ -280,6 +290,7 @@
             generate.textContent = label;
             generate.setAttribute('aria-label', label + ' · ' + name);
             state.dataset.state = draft.state;
+            state.dataset.tone = imageTones[draft.state] || 'neutral';
             state.textContent = s['image' + draft.state[0].toUpperCase() + draft.state.slice(1)];
             reason.textContent = draft.reason;
             reason.hidden = !draft.reason;
@@ -297,21 +308,24 @@
 
     function imageCell(image, controls, draft, name) {
         const cell = node('td');
+        cell.className = 'cort-seo-image-editor';
         if (!image.scopes.length) {
             cell.textContent = s.readOnly;
             return cell;
         }
         const state = node('p');
-        state.className = 'cort-seo-image-state';
+        state.className = 'cort-seo-image-state cort-ai-pill cort-ai-pill--state';
         const reason = node('p');
         cell.append(state, reason);
         const altLabel = node('label', s.proposed);
+        altLabel.className = 'cort-ai-field';
         const alt = node('textarea');
         alt.dir = 'auto';
         alt.rows = 2;
         alt.value = draft.alt;
         alt.setAttribute('aria-label', `${s.proposed} · ${name}`);
         const count = node('p');
+        count.className = 'cort-ai-field-count';
         count.id = `cort-seo-alt-count-${image.id}`;
         alt.setAttribute('aria-describedby', count.id);
         alt.addEventListener('input', () => {
@@ -322,6 +336,7 @@
         });
         altLabel.append(alt, count);
         const scopeLabel = node('label', s.scope + ' ');
+        scopeLabel.className = 'cort-ai-field';
         const scope = node('select');
         scope.setAttribute('aria-label', `${s.scope} · ${name}`);
         scope.append(new Option(s.choose, ''));
@@ -337,6 +352,8 @@
         scopeLabel.append(scope);
         cell.append(altLabel, scopeLabel);
 
+        const options = node('div');
+        options.className = 'cort-seo-image-options';
         let decorative = null;
         if (image.scopes.includes('placement')) {
             const label = node('label');
@@ -351,9 +368,11 @@
                 resetApproval();
             });
             label.append(decorative, document.createTextNode(' ' + s.mark));
-            cell.append(label);
+            options.append(label);
         }
         const shared = node('p', image.alt_from_attachment ? s.shared : s.locked + ' ' + s.shared);
+        shared.className = 'cort-ai-notice';
+        shared.dataset.tone = 'warning';
         cell.append(shared);
         const replace = node('label');
         const authorization = node('input');
@@ -372,17 +391,15 @@
             resetApproval();
         });
         applyLabel.append(apply, document.createTextNode(' ' + s.applyImage));
-        cell.append(replace, applyLabel);
-        const actions = node('div');
-        actions.className = 'cort-ai-actions';
+        options.append(replace, applyLabel);
         const generate = node('button', s.generate);
         generate.type = 'button';
         generate.className = 'button button-small';
         generate.setAttribute('aria-label', `${s.generate} · ${name}`);
         generate.setAttribute('aria-describedby', 'cort-seo-image-disclosure');
         generate.addEventListener('click', () => generateSuggestions('alt', [image]));
-        actions.append(generate);
-        cell.append(actions);
+        options.append(generate);
+        cell.append(options);
         Object.assign(controls, {name, alt, scope, count, decorative, generate, state, reason, apply, replace, shared});
         return cell;
     }
@@ -392,7 +409,9 @@
         const name = image.filename || s.imageLabel;
         const row = node('tr');
         row.dataset.image = image.id;
+        row.setAttribute('role', 'row');
         const selection = node('td');
+        selection.className = 'cort-seo-image-select';
         const select = node('input');
         select.type = 'checkbox';
         select.checked = draft.selected;
@@ -403,6 +422,9 @@
         });
         selection.append(select);
         const file = node('td');
+        file.className = 'cort-seo-image-file';
+        const media = node('div');
+        media.className = 'cort-seo-image-media';
         const thumbnail = safeUrl(image.thumbnail, safeUrl(analysis.url) || window.location.href);
         if (thumbnail) {
             const img = node('img');
@@ -410,23 +432,39 @@
             img.alt = '';
             img.loading = 'lazy';
             img.referrerPolicy = 'no-referrer';
-            file.append(img);
+            media.append(img);
         }
-        file.append(node('strong', name));
-        if (image.attachment_id) file.append(node('p', s.mediaId + ' ' + image.attachment_id));
+        const info = node('div');
+        info.append(node('strong', name));
+        if (image.attachment_id) info.append(node('p', s.mediaId + ' ' + image.attachment_id));
+        media.append(info);
+        file.append(media);
         const location = node('td');
+        location.className = 'cort-seo-image-location';
+        const where = node('span', s.location);
+        where.className = 'cort-seo-cell-label';
+        location.append(where);
         location.append(node('p', image.location));
         if (image.heading) location.append(node('strong', image.heading));
         const current = node('td');
+        current.className = 'cort-seo-image-current';
+        const currentLabel = node('span', s.current);
+        currentLabel.className = 'cort-seo-cell-label';
+        current.append(currentLabel);
         current.append(node('p', image.alt || s.empty));
         if (image.background || image.decorative || image.missing) {
-            current.append(node('p', image.background ? s.background : (image.decorative ? s.decorative : s.missing)));
+            const kind = node('span', image.background ? s.background : (image.decorative ? s.decorative : s.missing));
+            kind.className = 'cort-ai-pill';
+            kind.dataset.tone = image.missing ? 'warning' : 'neutral';
+            current.append(kind);
         }
         if (image.attachment_id && !image.alt_from_attachment && image.attachment_alt !== image.alt) {
             current.append(node('p', `${s.libraryAlt} · ${image.attachment_alt || s.empty}`));
         }
         const controls = {image, select};
-        row.append(selection, file, location, current, imageCell(image, controls, draft, name));
+        const cells = [selection, file, location, current, imageCell(image, controls, draft, name)];
+        cells.forEach((cell) => cell.setAttribute('role', 'cell'));
+        row.append(...cells);
         rowControls.set(image.id, controls);
         return row;
     }
@@ -497,6 +535,10 @@
             : format(s.analyzingImage, first, next.ids.length);
         const counts = format(s.imageProgress, finished.length - failed, failed, remaining);
         show('image-progress', targets.length ? step + ' ' + counts : counts);
+        const meter = el('image-meter');
+        meter.max = next.ids.length || 1;
+        meter.value = finished.length;
+        meter.hidden = !next.ids.length;
         updateActions();
     }
 
@@ -512,6 +554,7 @@
             });
             el('image-filter').value = 'missing';
             show('image-progress', '');
+            el('image-meter').hidden = true;
             show('intent', '');
             show('duplicate', '');
             renderAnalysis();
