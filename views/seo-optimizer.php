@@ -1,5 +1,5 @@
 <?php
-use CortAIStudio\SeoOptimizer\Generator;
+use CortAIStudio\SeoOptimizer\ImageVision;
 
 defined('ABSPATH') || exit;
 
@@ -34,7 +34,7 @@ $fields = [
         <div class="cort-ai-actions">
             <label class="screen-reader-text" for="cort-seo-post"><?php esc_html_e('Page or post', 'cort-ai-studio'); ?></label>
             <select id="cort-seo-post" disabled></select>
-            <label for="cort-seo-model"><?php esc_html_e('Model', 'cort-ai-studio'); ?></label>
+            <label for="cort-seo-model"><?php esc_html_e('SEO metadata model', 'cort-ai-studio'); ?></label>
             <select id="cort-seo-model">
                 <?php foreach ($models as $id => $label) : ?>
                     <option value="<?php echo esc_attr($id); ?>" <?php selected($id, $settings['model']); ?>><?php echo esc_html($label); ?></option>
@@ -103,15 +103,30 @@ $fields = [
             <div class="cort-seo-toolbar">
                 <h2 id="cort-seo-images-heading"><?php esc_html_e('Image Alt Text Manager', 'cort-ai-studio'); ?></h2>
                 <div class="cort-ai-actions">
+                    <label for="cort-seo-image-model"><?php esc_html_e('Image model', 'cort-ai-studio'); ?></label>
+                    <select id="cort-seo-image-model">
+                        <?php foreach ($image_models as $id => $label) : ?>
+                            <option value="<?php echo esc_attr($id); ?>" <?php selected($id, ImageVision::DEFAULT_MODEL); ?>><?php echo esc_html($label); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                     <label class="screen-reader-text" for="cort-seo-image-filter"><?php esc_html_e('Filter images', 'cort-ai-studio'); ?></label>
                     <select id="cort-seo-image-filter">
                         <option value="missing"><?php esc_html_e('Missing Alt Text', 'cort-ai-studio'); ?></option>
                         <option value="all"><?php esc_html_e('All Images', 'cort-ai-studio'); ?></option>
                     </select>
-                    <button class="button" type="button" id="cort-seo-generate-images" aria-describedby="cort-seo-selection"><?php esc_html_e('Generate Selected Alt Texts', 'cort-ai-studio'); ?></button>
                 </div>
             </div>
-            <p id="cort-seo-selection" aria-live="polite"></p>
+            <p id="cort-seo-image-disclosure"><?php esc_html_e('Generate sends image data and nearby context to OpenAI. Review and apply each alt text you want to save.', 'cort-ai-studio'); ?></p>
+            <div class="cort-ai-actions">
+                <label><input type="checkbox" id="cort-seo-select-all" aria-describedby="cort-seo-selection">
+                    <?php esc_html_e('Select All', 'cort-ai-studio'); ?>
+                </label>
+                <button class="button" type="button" id="cort-seo-deselect-all"><?php esc_html_e('Deselect All', 'cort-ai-studio'); ?></button>
+                <button class="button" type="button" id="cort-seo-generate-images" aria-describedby="cort-seo-selection cort-seo-image-disclosure"><?php esc_html_e('Generate Selected Alt Texts', 'cort-ai-studio'); ?></button>
+                <button class="button" type="button" id="cort-seo-retry-images" aria-describedby="cort-seo-image-disclosure" hidden><?php esc_html_e('Retry Failed Images', 'cort-ai-studio'); ?></button>
+                <span id="cort-seo-selection" aria-live="polite"></span>
+            </div>
+            <p id="cort-seo-image-progress" role="status" aria-live="polite" aria-atomic="true" hidden></p>
             <div id="cort-seo-image-table" class="cort-ai-table-wrap cort-seo-image-table" role="region" aria-label="<?php esc_attr_e('Image placements', 'cort-ai-studio'); ?>" tabindex="0" hidden>
                 <table class="widefat">
                     <thead><tr>
@@ -125,20 +140,12 @@ $fields = [
                 </table>
             </div>
             <p id="cort-seo-image-empty" hidden></p>
-            <div class="cort-seo-stack cort-seo-vision" id="cort-seo-vision" hidden>
-                <label><input type="checkbox" id="cort-seo-allow-vision">
-                    <?php esc_html_e('I authorize sending selected Media Library images that need visual evidence to OpenAI.', 'cort-ai-studio'); ?>
-                </label>
-                <div class="cort-ai-actions">
-                    <button class="button" type="button" id="cort-seo-generate-vision"><?php esc_html_e('Use Vision for Selected Images', 'cort-ai-studio'); ?></button>
-                    <p><?php echo esc_html(sprintf(__('Up to %d eligible images per request. Selecting vision incurs token costs.', 'cort-ai-studio'), Generator::VISION_BATCH)); ?></p>
-                </div>
-            </div>
         </section>
 
         <section class="cort-ai-card cort-seo-stack cort-seo-save" aria-labelledby="cort-seo-save-heading">
             <h2 id="cort-seo-save-heading"><?php esc_html_e('Review and Save', 'cort-ai-studio'); ?></h2>
             <p id="cort-seo-save-summary"></p>
+            <p id="cort-seo-image-save-help" hidden></p>
             <label id="cort-seo-shared" hidden><input type="checkbox" id="cort-seo-confirm-shared">
                 <?php esc_html_e('I understand that Media Library changes can affect other pages that reuse these files.', 'cort-ai-studio'); ?>
             </label>

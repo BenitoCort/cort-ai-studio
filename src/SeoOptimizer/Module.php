@@ -45,6 +45,7 @@ final class Module
         if (!Plugin::can_write()) wp_die(esc_html__('You cannot access AI SEO Optimizer.', 'cort-ai-studio'), '', ['response' => 403]);
         $settings = $this->settings->read();
         $models = Settings::models();
+        $image_models = ImageVision::models();
         $configured = $this->settings->api_key() !== '';
         require dirname(__DIR__, 2) . '/views/seo-optimizer.php';
     }
@@ -57,7 +58,7 @@ final class Module
         wp_enqueue_script('cort-ai-seo', plugins_url('assets/seo-optimizer.js', CORT_AI_STUDIO_FILE), [], CORT_AI_STUDIO_VERSION, true);
         $config = [
             'root' => rest_url(self::ROUTE . '/'), 'nonce' => wp_create_nonce('wp_rest'), 'limits' => Fields::LIMITS,
-            'altLimit' => Fields::ALT_LIMIT, 'altBatch' => Generator::ALT_BATCH, 'visionBatch' => Generator::VISION_BATCH,
+            'altLimit' => Fields::ALT_LIMIT, 'imageModelKey' => 'cort-ai-seo-image-model-' . get_current_user_id(),
             'strings' => [
                 'searching' => __('Loading documents…', 'cort-ai-studio'),
                 'select' => __('Choose a page or post', 'cort-ai-studio'),
@@ -78,6 +79,15 @@ final class Module
                 'imageLabel' => __('Image', 'cort-ai-studio'),
                 'selectImage' => __('Select image', 'cort-ai-studio'),
                 'selected' => __('Selected images', 'cort-ai-studio'),
+                'analyzingImage' => __('Analyzing image %1$d of %2$d…', 'cort-ai-studio'),
+                'analyzingImages' => __('Analyzing images %1$d–%2$d of %3$d…', 'cort-ai-studio'),
+                'imageProgress' => __('%1$d completed · %2$d failed · %3$d pending', 'cort-ai-studio'),
+                'imagePending' => __('Pending', 'cort-ai-studio'),
+                'imageAnalyzing' => __('Analyzing', 'cort-ai-studio'),
+                'imageGenerated' => __('Generated', 'cort-ai-studio'),
+                'imageReview' => __('Needs Review', 'cort-ai-studio'),
+                'imageFailed' => __('Failed', 'cort-ai-studio'),
+                'imageSaved' => __('Saved', 'cort-ai-studio'),
                 'imageChanges' => __('Image changes', 'cort-ai-studio'),
                 'mediaId' => __('Media ID', 'cort-ai-studio'),
                 'review' => __('Ready to save', 'cort-ai-studio'),
@@ -100,10 +110,11 @@ final class Module
                 'proposed' => __('Proposed Alt Text', 'cort-ai-studio'),
                 'mark' => __('Mark as decorative', 'cort-ai-studio'),
                 'generate' => __('Generate', 'cort-ai-studio'),
-                'vision' => __('Needs visual evidence', 'cort-ai-studio'),
-                'visionReview' => __('Review this image manually', 'cort-ai-studio'),
-                'local' => __('Based on page context and image metadata', 'cort-ai-studio'),
-                'visionSource' => __('Based on the supplied image and page context', 'cort-ai-studio'),
+                'retry' => __('Retry', 'cort-ai-studio'),
+                'applyImage' => __('Apply this alt text', 'cort-ai-studio'),
+                'replaceAlt' => __('Replace existing alt text', 'cort-ai-studio'),
+                'completeAlt' => __('Enter a complete alt text and choose its save scope for each image marked Apply.', 'cort-ai-studio'),
+                'generationChanged' => __('The document changed during generation. Analyze it again to review the latest images.', 'cort-ai-studio'),
                 'duplicate' => __('A published document already has this title. Consider a unique title before saving.', 'cort-ai-studio'),
                 'both' => __('Rank Math is the save target while both SEO plugins are active.', 'cort-ai-studio'),
                 'locked' => __('This placement already has its own alt. A Media Library change applies to uses that inherit the attachment value.', 'cort-ai-studio'),
@@ -128,7 +139,7 @@ final class Module
         ]);
         register_rest_route(self::ROUTE, $base, [
             'methods' => 'GET', 'permission_callback' => [$this, 'permission'],
-            'callback' => fn(WP_REST_Request $r) => $this->service->analyze((int) $r->get_url_params()['id'], $r['model']),
+            'callback' => fn(WP_REST_Request $r) => $this->service->analyze((int) $r->get_url_params()['id'], $r['model'], $r['image_model']),
         ]);
         foreach (['generate' => 'start', 'advance' => 'advance', 'save' => 'save'] as $route => $method) {
             register_rest_route(self::ROUTE, $base . '/' . $route, [

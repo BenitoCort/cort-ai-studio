@@ -1,7 +1,7 @@
 === Cort AI Studio ===
 Requires at least: 6.5
 Requires PHP: 8.1
-Stable tag: 1.3.6
+Stable tag: 1.3.7
 
 Generate editable WordPress blog drafts with OpenAI, optional research and images, and usage tracking.
 Create and edit native classic/Flexbox Elementor pages through reviewed draft previews, explicit approval, and operation backups. Atomic V4 authoring is not included.
@@ -10,6 +10,13 @@ Create Page offers five visual styles and an automatic option. It supports edito
 Planned image placements stay editable as native Elementor Image widgets when media is unavailable or AI image generation is off. Page Builder previews highlight unassigned widgets and report their sections.
 Classic widget capability contracts support PRO Elements without requiring official Elementor Pro. The admin panel reports registered widgets, native control compatibility and limitations. Draft form actions require manual configuration.
 AI SEO Optimizer reviews SEO titles, meta descriptions and selected image alternatives for existing WordPress pages and posts. It supports Rank Math, Yoast SEO and local metadata, with editable suggestions, explicit approval and backups.
+
+== Changelog ==
+
+= 1.3.7 =
+* Analyze WordPress images with Responses API vision. Image Alt Text Manager defaults to GPT-6 Luna and offers GPT-6.1 Terra.
+* Select or deselect filtered images, track each result in the generation queue, and retry failed images.
+* Review and edit alternatives before saving them to a page placement or the Media Library. Replacing an existing alt requires approval.
 
 == Installation ==
 

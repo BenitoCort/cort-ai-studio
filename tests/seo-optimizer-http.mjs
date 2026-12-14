@@ -20,6 +20,7 @@ async function read(path, authenticated = false) {
 
 const admin = await read('/wp-admin/admin.php?page=cort-ai-studio-seo-optimizer', true);
 assert.ok(admin.includes('seo-optimizer.js') && admin.includes('id="cort-seo-generate-images"'));
+assert.ok(['image-model', 'select-all', 'deselect-all', 'image-progress'].every((id) => admin.includes('id="cort-seo-' + id + '"')));
 assert.ok(!admin.includes('sk-cort-ai-isolated-test-key'));
 const menu = admin.slice(admin.indexOf('id="toplevel_page_cort-ai-studio"'));
 const names = ['Dashboard', 'AI Blog Writer', 'AI Page Builder', 'AI SEO Optimizer', 'Coming Soon', 'Settings'];
@@ -45,6 +46,7 @@ const root = 'posts/' + fixture.gutenberg;
 assert.equal((await request(root, null, false)).status, 403);
 const current = await request(root);
 assert.equal(current.status, 200);
+assert.equal(current.data.image_model, 'gpt-6-luna');
 assert.equal(current.data.analysis.seo.provider, fixture.provider);
 assert.equal(current.data.analysis.seo.title, fixture.title);
 assert.equal(current.data.analysis.seo.description, fixture.description);

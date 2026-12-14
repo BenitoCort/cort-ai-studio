@@ -135,6 +135,10 @@ final class OpenAI
         if ($status === 404) {
             return $this->error('not_found', __('OpenAI could not find the requested resource. Check access and the age of the response.', 'cort-ai-studio'));
         }
+        if (in_array($code, ['invalid_image', 'invalid_image_format', 'image_parse_error', 'invalid_image_mode',
+            'image_too_large', 'image_too_small', 'unsupported_image_media_type'], true)) {
+            return $this->error('image_input', __('OpenAI could not read the image file. Check its format and dimensions, or enter the alt text manually.', 'cort-ai-studio'));
+        }
         if (in_array($code, ['content_policy_violation', 'moderation_blocked', 'safety_violations'], true)) {
             return $this->error('filtered', __('OpenAI declined the content. Review the topic and instructions before trying again.', 'cort-ai-studio'));
         }

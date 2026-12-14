@@ -16,6 +16,7 @@
     let listPage = 1;
     let listSearch = '';
     let pageHasMore = false;
+    const modelPreference = config.root + ':' + config.imageModelKey;
 
     const node = (tag, text) => {
         const item = document.createElement(tag);
@@ -25,7 +26,7 @@
 
     function show(name, text) {
         const item = el(name);
-        item.textContent = text;
+        if (item.textContent !== text) item.textContent = text;
         item.hidden = !text;
     }
 
@@ -68,13 +69,13 @@
 
     function lock(value) {
         busy = value;
-        el('results').setAttribute('aria-busy', String(busy));
         el('search').disabled = busy;
         el('search-form').querySelector('[type="submit"]').disabled = busy;
         el('post').disabled = busy || el('post').options.length < 2;
         el('previous').disabled = busy;
         el('next').disabled = busy;
         el('model').disabled = busy;
+        el('image-model').disabled = busy || Boolean(job);
         el('image-filter').disabled = busy;
         seoFields.forEach((field) => {
             el(field).disabled = busy;
@@ -153,17 +154,34 @@
         show('usage', amounts.join('  |  '));
     }
 
-    function checkedImages() {
+    function filteredImages() {
         if (!analysis) return [];
-        return analysis.images.filter((image) => drafts.get(image.id)?.selected);
+        return el('image-filter').value === 'all' ? analysis.images : analysis.images.filter((image) => image.missing);
     }
 
-    function visionImages() {
-        return checkedImages().filter((image) => {
-            const draft = drafts.get(image.id);
-            return image.attachment_id && draft.suggestion?.status === 'needs_vision' &&
-                draft.suggestion?.source === 'alt' && draft.model === el('model').value;
-        });
+    function checkedImages() {
+        return filteredImages().filter((image) => image.scopes.length && drafts.get(image.id)?.selected);
+    }
+
+    function bulkImages() {
+        const all = el('image-filter').value === 'all';
+        return filteredImages().filter((image) => image.scopes.length &&
+            (all || (!image.alt && !image.decorative && !drafts.get(image.id)?.decorative)));
+    }
+
+    function failedImages() {
+        return filteredImages().filter((image) => drafts.get(image.id)?.state === 'failed');
+    }
+
+    function changeSelection(select) {
+        (select ? bulkImages() : checkedImages()).forEach((image) => { imageDraft(image).selected = select; });
+        updateActions();
+    }
+
+    function replacementNeeded(image, draft) {
+        if (!draft.scope) return false;
+        const existing = draft.scope === 'attachment' ? image.attachment_alt : image.alt;
+        return Boolean(existing && existing !== (draft.decorative ? '' : draft.alt.trim()));
     }
 
     function validText(value, limit) {
@@ -180,6 +198,8 @@
         const seo = {};
         const images = [];
         let incompleteSeo = false;
+        let incompleteImage = false;
+        let shared = false;
         seoFields.forEach((field) => {
             const value = el(field).value.trim();
             show('count-' + field, counter(el(field), value, config.limits[field]));
@@ -187,13 +207,19 @@
             if (value && validText(value, config.limits[field])) seo[field] = value;
             else incompleteSeo = true;
         });
-        checkedImages().forEach((image) => {
+        analysis.images.forEach((image) => {
             const draft = drafts.get(image.id);
+            if (!draft?.apply) return;
             const alt = draft.decorative ? '' : draft.alt.trim();
-            if (!draft.scope || (!draft.decorative && (!alt || !validText(alt, config.altLimit)))) return;
-            images.push({id: image.id, version: image.version, scope: draft.scope, alt, decorative: draft.decorative});
+            shared ||= draft.scope === 'attachment';
+            if (!image.scopes.includes(draft.scope) || (!draft.decorative && (!alt || !validText(alt, config.altLimit))) ||
+                (replacementNeeded(image, draft) && !draft.replace)) {
+                incompleteImage = true;
+                return;
+            }
+            images.push({id: image.id, version: image.version, scope: draft.scope, alt, decorative: draft.decorative, replace_existing: draft.replace});
         });
-        return {seo, images, incompleteSeo};
+        return {seo, images, incompleteSeo, incompleteImage, shared};
     }
 
     function resetApproval() {
@@ -209,33 +235,54 @@
         el('analyze').disabled = busy || !post;
         if (!analysis) return;
         const selected = checkedImages();
-        const vision = visionImages();
+        const bulk = bulkImages();
+        const bulkSelected = bulk.filter((image) => drafts.get(image.id)?.selected).length;
+        const failed = failedImages();
         const current = selections();
-        const shared = current.images.some((row) => row.scope === 'attachment');
         const seoCount = Object.keys(current.seo).length;
         el('generate').disabled = busy || active;
-        el('generate-images').disabled = busy || active || !selected.length || selected.length > config.altBatch;
-        show('selection', `${s.selected} · ${selected.length} / ${config.altBatch}`);
+        el('image-model').disabled = busy || active;
+        el('select-all').disabled = busy || !bulk.length;
+        el('select-all').checked = Boolean(bulk.length && bulkSelected === bulk.length);
+        el('select-all').indeterminate = selected.length > 0 && (bulkSelected < bulk.length || !bulk.length);
+        el('deselect-all').disabled = busy || !selected.length;
+        el('generate-images').disabled = busy || active || !selected.length;
+        el('retry-images').hidden = !failed.length;
+        el('retry-images').disabled = busy || active || !failed.length;
+        show('selection', s.selected + ' · ' + selected.length);
         el('resume').hidden = !active;
         el('resume').disabled = busy;
-        el('vision').hidden = !vision.length;
-        el('allow-vision').disabled = busy || active;
-        el('generate-vision').disabled = busy || active || !vision.length || vision.length > config.visionBatch || !el('allow-vision').checked;
-        el('shared').hidden = !shared;
+        el('shared').hidden = !current.shared;
         el('confirm-shared').disabled = busy;
         el('approved').disabled = busy || !seoCount && !current.images.length;
         show('save-summary', `${s.review} · ${s.seoFields} ${seoCount} · ${s.imageChanges} ${current.images.length}`);
-        el('save').disabled = busy || current.incompleteSeo || (!seoCount && !current.images.length) || !el('approved').checked ||
-            (shared && !el('confirm-shared').checked);
+        show('image-save-help', current.incompleteImage ? s.completeAlt : '');
+        el('save').disabled = busy || active || current.incompleteSeo || current.incompleteImage || (!seoCount && !current.images.length) ||
+            !el('approved').checked || (current.shared && !el('confirm-shared').checked);
 
-        rowControls.forEach(({image, select, alt, scope, decorative, generate, count}) => {
+        rowControls.forEach(({image, name, select, alt, scope, decorative, generate, count, state, reason, apply, replace, shared}) => {
             const draft = drafts.get(image.id);
             select.disabled = busy || !image.scopes.length;
+            select.checked = draft.selected;
             if (!alt) return;
             scope.disabled = busy;
             alt.disabled = busy || draft.decorative;
             if (decorative) decorative.disabled = busy || draft.scope !== 'placement';
-            generate.disabled = busy || active || !draft.selected;
+            apply.disabled = busy;
+            apply.checked = draft.apply;
+            replace.hidden = !replacementNeeded(image, draft);
+            const authorization = replace.querySelector('input');
+            authorization.disabled = busy || replace.hidden;
+            authorization.checked = draft.replace;
+            shared.hidden = draft.scope !== 'attachment';
+            const label = draft.state === 'failed' ? s.retry : s.generate;
+            generate.disabled = busy || active;
+            generate.textContent = label;
+            generate.setAttribute('aria-label', label + ' · ' + name);
+            state.dataset.state = draft.state;
+            state.textContent = s['image' + draft.state[0].toUpperCase() + draft.state.slice(1)];
+            reason.textContent = draft.reason;
+            reason.hidden = !draft.reason;
             count.textContent = counter(alt, draft.decorative ? '' : draft.alt, config.altLimit);
         });
     }
@@ -243,7 +290,7 @@
     function imageDraft(image) {
         if (!drafts.has(image.id)) {
             drafts.set(image.id, {selected: false, alt: '', scope: image.scopes.includes('placement') ? 'placement' : '',
-                decorative: false, edited: false, suggestion: null, model: ''});
+                decorative: false, edited: false, apply: false, replace: false, state: 'pending', reason: ''});
         }
         return drafts.get(image.id);
     }
@@ -254,6 +301,10 @@
             cell.textContent = s.readOnly;
             return cell;
         }
+        const state = node('p');
+        state.className = 'cort-seo-image-state';
+        const reason = node('p');
+        cell.append(state, reason);
         const altLabel = node('label', s.proposed);
         const alt = node('textarea');
         alt.dir = 'auto';
@@ -266,6 +317,7 @@
         alt.addEventListener('input', () => {
             draft.alt = alt.value;
             draft.edited = true;
+            draft.replace = false;
             resetApproval();
         });
         altLabel.append(alt, count);
@@ -277,8 +329,9 @@
         scope.value = draft.scope;
         scope.addEventListener('change', () => {
             draft.scope = scope.value;
+            draft.replace = false;
             if (scope.value !== 'placement') draft.decorative = false;
-            renderImages();
+            if (decorative) decorative.checked = draft.decorative;
             resetApproval();
         });
         scopeLabel.append(scope);
@@ -294,29 +347,43 @@
             decorative.addEventListener('change', () => {
                 draft.decorative = decorative.checked;
                 draft.edited = true;
+                draft.replace = false;
                 resetApproval();
             });
             label.append(decorative, document.createTextNode(' ' + s.mark));
             cell.append(label);
         }
-        if (draft.scope === 'attachment') cell.append(node('p', image.alt_from_attachment ? s.shared : s.locked + ' ' + s.shared));
-        if (draft.suggestion) {
-            const result = draft.suggestion;
-            let label = result.source === 'vision' ? s.visionSource : s.local;
-            if (result.status === 'decorative') label = s.decorativeSuggestion;
-            if (result.status === 'needs_vision') label = image.attachment_id && result.source === 'alt' ? s.vision : s.visionReview;
-            cell.append(node('p', [label, result.reason].filter(Boolean).join(' · ')));
-        }
+        const shared = node('p', image.alt_from_attachment ? s.shared : s.locked + ' ' + s.shared);
+        cell.append(shared);
+        const replace = node('label');
+        const authorization = node('input');
+        authorization.type = 'checkbox';
+        authorization.addEventListener('change', () => {
+            draft.replace = authorization.checked;
+            resetApproval();
+        });
+        replace.append(authorization, document.createTextNode(' ' + s.replaceAlt));
+        const applyLabel = node('label');
+        const apply = node('input');
+        apply.type = 'checkbox';
+        apply.setAttribute('aria-label', s.applyImage + ' · ' + name);
+        apply.addEventListener('change', () => {
+            draft.apply = apply.checked;
+            resetApproval();
+        });
+        applyLabel.append(apply, document.createTextNode(' ' + s.applyImage));
+        cell.append(replace, applyLabel);
         const actions = node('div');
         actions.className = 'cort-ai-actions';
         const generate = node('button', s.generate);
         generate.type = 'button';
         generate.className = 'button button-small';
         generate.setAttribute('aria-label', `${s.generate} · ${name}`);
+        generate.setAttribute('aria-describedby', 'cort-seo-image-disclosure');
         generate.addEventListener('click', () => generateSuggestions('alt', [image]));
         actions.append(generate);
         cell.append(actions);
-        Object.assign(controls, {alt, scope, count, decorative, generate});
+        Object.assign(controls, {name, alt, scope, count, decorative, generate, state, reason, apply, replace, shared});
         return cell;
     }
 
@@ -332,8 +399,7 @@
         select.setAttribute('aria-label', `${s.selectImage} · ${name} · ${image.heading || image.location}`);
         select.addEventListener('change', () => {
             draft.selected = select.checked;
-            el('allow-vision').checked = false;
-            resetApproval();
+            updateActions();
         });
         selection.append(select);
         const file = node('td');
@@ -368,7 +434,7 @@
     function renderImages() {
         if (!analysis) return;
         const all = el('image-filter').value === 'all';
-        const images = all ? analysis.images : analysis.images.filter((image) => image.missing);
+        const images = filteredImages();
         rowControls.clear();
         el('images').replaceChildren(...images.map(imageRow));
         el('image-table').hidden = !images.length;
@@ -376,7 +442,7 @@
         updateActions();
     }
 
-    function showSuggestions(suggestions, model, replaceSeo = false) {
+    function showSuggestions(suggestions, replaceSeo = false) {
         if (!suggestions || !analysis) return;
         if (suggestions.seo) {
             seoFields.forEach((field) => {
@@ -386,21 +452,57 @@
             show('intent', suggestions.seo.intent ? `${s.intent} · ${suggestions.seo.intent}` : '');
             show('duplicate', suggestions.seo.duplicate ? s.duplicate : '');
         }
-        analysis.images.forEach((image) => {
-            const suggestion = suggestions.images[image.id];
-            if (!suggestion) return;
-            const draft = imageDraft(image);
-            draft.suggestion = suggestion;
-            draft.model = model;
-            if (!draft.edited && !draft.decorative && suggestion.status === 'descriptive') draft.alt = suggestion.alt;
-        });
-        renderImages();
+        imageResults(suggestions.images);
         resetApproval();
+    }
+
+    function imageResults(results) {
+        analysis.images.forEach((image) => {
+            const result = results?.[image.id];
+            if (!result || !image.scopes.length) return;
+            const draft = imageDraft(image);
+            draft.state = result.status === 'descriptive' ? 'generated' : (result.status === 'failed' ? 'failed' : 'review');
+            draft.reason = result.status === 'decorative' ? [s.decorativeSuggestion, result.reason].filter(Boolean).join(' · ') : result.reason;
+            if (!draft.edited && !draft.decorative && result.status === 'descriptive' && draft.alt !== result.alt) {
+                draft.alt = result.alt;
+                draft.replace = false;
+                const alt = rowControls.get(image.id)?.alt;
+                if (alt) alt.value = draft.alt;
+            }
+        });
+    }
+
+    function format(message, ...values) {
+        return message.replace(/%(\d+)\$d/g, (_, index) => String(values[Number(index) - 1]));
+    }
+
+    function imageProgress(next) {
+        const results = next.image_results;
+        const finished = Object.values(results);
+        const failed = finished.filter((result) => result.status === 'failed').length;
+        const remaining = next.ids.length - finished.length;
+        const targets = next.targets.filter((id) => !results[id]);
+        if (next.revision === analysis.revision) {
+            imageResults(results);
+            for (const id of next.ids) {
+                if (results[id]) continue;
+                const draft = drafts.get(id);
+                if (!draft) continue;
+                draft.state = targets.includes(id) ? 'analyzing' : 'pending';
+                draft.reason = '';
+            }
+        }
+        const first = finished.length + 1;
+        const step = targets.length > 1 ? format(s.analyzingImages, first, first + targets.length - 1, next.ids.length)
+            : format(s.analyzingImage, first, next.ids.length);
+        const counts = format(s.imageProgress, finished.length - failed, failed, remaining);
+        show('image-progress', targets.length ? step + ' ' + counts : counts);
+        updateActions();
     }
 
     async function analyze() {
         await run(s.analyzing, async () => {
-            const data = await api('posts/' + el('post').value, {model: el('model').value});
+            const data = await api('posts/' + el('post').value, {model: el('model').value, image_model: el('image-model').value});
             analysis = data.analysis;
             job = data.job;
             drafts.clear();
@@ -409,43 +511,48 @@
                 el('apply-' + field).checked = false;
             });
             el('image-filter').value = 'missing';
-            el('allow-vision').checked = false;
+            show('image-progress', '');
             show('intent', '');
             show('duplicate', '');
             renderAnalysis();
-            showSuggestions(data.suggestions, data.model);
+            showSuggestions(data.suggestions);
+            if (job?.image_results) imageProgress(job);
             usage(data.usage, job?.estimate);
             show('status', job ? s.pending : s.analyzed);
         });
     }
 
     async function follow(data) {
-        for (let attempt = 0; attempt <= 32; attempt += 1) {
+        const deadline = Date.now() + 480000;
+        while (true) {
             const next = data.job;
             usage(data.usage, next.estimate);
             const finished = ['complete', 'failed'].includes(next.phase);
             job = finished ? null : next;
+            if (next.image_results) imageProgress(next);
             if (next.phase === 'complete') {
-                showSuggestions(data.suggestions, next.model, next.kind === 'seo');
-                show('status', next.cached ? s.cached : s.ready);
+                if (next.image_results && next.revision !== analysis.revision) {
+                    throw new Error(s.generationChanged);
+                }
+                showSuggestions(data.suggestions, next.kind === 'seo');
+                show('status', next.image_results ? '' : (next.cached ? s.cached : s.ready));
                 return;
             }
             if (next.phase === 'failed') throw new Error(next.error || s.network);
-            if (attempt === 32) break;
-            await new Promise((resolve) => window.setTimeout(resolve, 2200));
+            if (Date.now() >= deadline) break;
+            await new Promise((resolve) => window.setTimeout(resolve, next.phase === 'pending' ? 50 : 2200));
             data = await api(`posts/${analysis.id}/advance`, {}, {job: next.id});
         }
         show('status', s.pending);
     }
 
     async function generateSuggestions(kind, images = []) {
-        if (!analysis) return;
+        if (!analysis || job) return;
         await run(s.generating, async () => {
-            const body = {kind, model: el('model').value, revision: analysis.revision};
-            if (kind !== 'seo') body.images = images.map(({id, version}) => ({id, version}));
-            if (kind === 'vision') {
-                body.allow_vision = el('allow-vision').checked;
-                el('allow-vision').checked = false;
+            const body = {kind, revision: analysis.revision, model: el(kind === 'seo' ? 'model' : 'image-model').value};
+            if (kind !== 'seo') {
+                body.images = images.map(({id, version}) => ({id, version}));
+                resetApproval();
             }
             await follow(await api(`posts/${analysis.id}/generate`, {}, body));
         });
@@ -465,7 +572,11 @@
             });
             analysis = data.analysis;
             Object.keys(data.seo).forEach((field) => { el('apply-' + field).checked = false; });
-            data.images.forEach(({id}) => drafts.delete(id));
+            data.images.forEach(({id}) => {
+                const draft = drafts.get(id);
+                if (!draft) return;
+                Object.assign(draft, {selected: false, apply: false, replace: false, state: 'saved', reason: ''});
+            });
             renderAnalysis();
             resetApproval();
             if (data.duplicate) show('duplicate', s.duplicate);
@@ -490,17 +601,14 @@
         }
         updateActions();
     });
-    el('model').addEventListener('change', () => {
-        el('allow-vision').checked = false;
-        updateActions();
+    el('image-model').addEventListener('change', () => {
+        try { window.localStorage.setItem(modelPreference, el('image-model').value); } catch {}
     });
     el('image-filter').addEventListener('change', () => {
         if (el('image-filter').value === 'missing') {
-            checkedImages().filter((image) => !image.missing).forEach((image) => { drafts.get(image.id).selected = false; });
+            analysis.images.filter((image) => !image.missing && drafts.has(image.id)).forEach((image) => { drafts.get(image.id).selected = false; });
         }
-        el('allow-vision').checked = false;
         renderImages();
-        resetApproval();
     });
     seoFields.forEach((field) => {
         el(field).addEventListener('input', () => {
@@ -509,15 +617,20 @@
         });
         el('apply-' + field).addEventListener('change', resetApproval);
     });
-    el('allow-vision').addEventListener('change', updateActions);
+    el('select-all').addEventListener('change', () => changeSelection(el('select-all').checked));
+    el('deselect-all').addEventListener('click', () => changeSelection(false));
     el('approved').addEventListener('change', updateActions);
     el('confirm-shared').addEventListener('change', updateActions);
     el('analyze').addEventListener('click', analyze);
     el('generate').addEventListener('click', () => generateSuggestions('seo'));
     el('generate-images').addEventListener('click', () => generateSuggestions('alt', checkedImages()));
-    el('generate-vision').addEventListener('click', () => generateSuggestions('vision', visionImages()));
+    el('retry-images').addEventListener('click', () => generateSuggestions('alt', failedImages()));
     el('resume').addEventListener('click', resume);
     el('save').addEventListener('click', save);
 
+    try {
+        const preferred = window.localStorage.getItem(modelPreference);
+        if (Array.from(el('image-model').options).some((option) => option.value === preferred)) el('image-model').value = preferred;
+    } catch {}
     void browse(1, '');
 })();

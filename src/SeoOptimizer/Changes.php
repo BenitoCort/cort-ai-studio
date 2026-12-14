@@ -72,10 +72,14 @@ final class Changes
             if ($alt === null || ($decorative ? ($alt !== '' || $scope !== 'placement') : $alt === '')) {
                 return Fields::error('alt', __('Enter a descriptive alternative, or explicitly mark the placement as decorative.', 'cort-ai-studio'));
             }
+            if ($scope === 'attachment' && ($input['confirm_shared'] ?? null) !== true) {
+                return Fields::error('shared', __('Confirm that Media Library changes can affect other uses of the selected files.', 'cort-ai-studio'));
+            }
+            $existing = $scope === 'attachment' ? $image['attachment_alt'] : $image['alt'];
+            if ($existing !== '' && $existing !== $alt && ($row['replace_existing'] ?? null) !== true) {
+                return Fields::error('replace_alt', __('Authorize replacing the existing alt text for each selected image before saving.', 'cort-ai-studio'));
+            }
             if ($scope === 'attachment') {
-                if (($input['confirm_shared'] ?? null) !== true) {
-                    return Fields::error('shared', __('Confirm that Media Library changes can affect other uses of the selected files.', 'cort-ai-studio'));
-                }
                 $attachment = $image['attachment_id'];
                 if (isset($plan['attachments'][$attachment]) && $plan['attachments'][$attachment] !== $alt) {
                     return Fields::error('attachment', __('Use one shared alt value for each Media Library file.', 'cort-ai-studio'));

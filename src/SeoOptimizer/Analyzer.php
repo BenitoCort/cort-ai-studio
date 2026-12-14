@@ -12,7 +12,7 @@ defined('ABSPATH') || exit;
 
 final class Analyzer
 {
-    private const IMAGE_LIMIT = 300;
+    public const IMAGE_LIMIT = 300;
     private const HEADING_LIMIT = 60;
     private const BODY_LIMIT = 8000;
 
@@ -133,6 +133,10 @@ final class Analyzer
             $type = $element['elType'] ?? '';
             $widget = is_string($element['widgetType'] ?? null) ? $element['widgetType'] : '';
             $settings = is_array($element['settings'] ?? null) ? $element['settings'] : [];
+            if ($depth === 0 && in_array($type, ['section', 'container'], true)) {
+                $state['heading'] = '';
+                $state['nearby'] = '';
+            }
             $location = $widget ? 'Elementor / ' . $widget : 'Elementor / ' . $type;
             $label = self::semantic($settings['_title'] ?? '', 100) ?: $section;
             if ($label !== '') $location .= ' / ' . $label;
@@ -204,6 +208,14 @@ final class Analyzer
                 ? Placements::widget_key(is_string($element['id'] ?? null) ? $element['id'] : '', $image) : '';
             $image['alt'] = !empty($image['id']) ? null : ($image['alt'] ?? '');
             if ($widget === 'image' && $field === 'image' && ($settings['caption_source'] ?? '') === 'custom') $image['caption'] = $settings['caption'] ?? '';
+            if ($field === 'image' && in_array($widget, ['image', 'image-box'], true) && empty($settings['__dynamic__']['link'])) {
+                $link = is_array($settings['link'] ?? null) ? ($settings['link']['url'] ?? '') : '';
+                $image['purpose'] = match ($settings['link_to'] ?? ($widget === 'image-box' ? 'custom' : 'none')) {
+                    'file' => 'opens image',
+                    'custom' => is_string($link) ? $this->link_purpose($link) : '',
+                    default => '',
+                };
+            }
             $this->image($state, $image, $path . '.' . $field, $location, $placement, $field === 'bg_image');
         }
         foreach (['carousel', 'wp_gallery', 'gallery', 'galleries', 'tabs', 'items', 'icon_list', 'slides'] as $group) {
@@ -241,13 +253,23 @@ final class Analyzer
         $tag = '<img\b(?:[^"\'>]|"[^"]*"|\'[^\']*\')*>';
         $caption = substr_count(strtolower($html), '<img') === 1 && preg_match('~<figcaption\b[^>]*>(.*?)</figcaption\s*>~is', $html, $match)
             ? self::semantic($match[1], 200) : '';
-        $segments = preg_split('~(<h[1-4]\b[^>]*>.*?</h[1-4]\s*>|' . $tag . ')~is', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        $anchor = '<a\b(?:[^"\'>]|"[^"]*"|\'[^\']*\')*>';
+        $segments = preg_split('~(<h[1-4]\b[^>]*>.*?</h[1-4]\s*>|' . $tag . '|' . $anchor . '|</a\s*>)~is', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        $purpose = '';
+        $label = '';
         foreach ($segments as $segment) {
             if (preg_match('~^<h([1-4])\b[^>]*>(.*)</h[1-4]\s*>$~is', $segment, $heading)) {
                 $this->heading($state, (int) $heading[1], $heading[2]);
                 if (stripos($heading[2], '<img') === false) continue;
                 preg_match_all('~' . $tag . '~is', $heading[2], $matches);
                 foreach ($matches[0] as $image) $this->html($image, $state, $path, $location, $key, $index, $attrs, $skip_cover);
+            } elseif (preg_match('~^<a\b~i', $segment)) {
+                $link = new WP_HTML_Tag_Processor($segment);
+                if (!$link->next_tag('A')) continue;
+                $purpose = $this->link_purpose((string) $link->get_attribute('href'));
+                $label = self::semantic($link->get_attribute('aria-label'), 100);
+            } elseif (strncasecmp($segment, '</a', 3) === 0) {
+                $purpose = $label = '';
             } elseif (strncasecmp($segment, '<img', 4) === 0) {
                 $processor = new WP_HTML_Tag_Processor($segment);
                 if (!$processor->next_tag('IMG')) continue;
@@ -259,6 +281,7 @@ final class Analyzer
                 $this->image($state, [
                     'id' => (int) ($matches[1] ?? $attrs['id'] ?? 0), 'url' => $processor->get_attribute('src'),
                     'alt' => is_string($alt) ? $alt : '', 'caption' => $caption,
+                    'purpose' => $purpose, 'link_label' => $label,
                 ], $path . '.img.' . $index, $location, $key === '' ? '' : $key . '_' . $index, $cover,
                     $processor->get_attribute('aria-hidden') === 'true' || in_array($processor->get_attribute('role'), ['presentation', 'none'], true));
                 ++$index;
@@ -266,6 +289,15 @@ final class Analyzer
                 $this->body($state, $segment);
             }
         }
+    }
+
+    private function link_purpose(string $href): string
+    {
+        if ($href === '') return '';
+        if ($href === '/' || untrailingslashit($href) === untrailingslashit(home_url('/'))) return 'home link';
+        if (str_starts_with(strtolower($href), 'tel:')) return 'phone link';
+        if (str_starts_with(strtolower($href), 'mailto:')) return 'email link';
+        return 'linked image';
     }
 
     private function heading(array &$state, int $level, string $value): void
@@ -314,6 +346,7 @@ final class Analyzer
             'attachment_title' => self::semantic($attachment->post_title ?? '', 140),
             'caption' => self::semantic($source['caption'] ?? '', 200) ?: self::semantic($attachment->post_excerpt ?? '', 240),
             'attachment_description' => self::semantic($attachment->post_content ?? '', 260),
+            'purpose' => $source['purpose'] ?? '', 'link_label' => $source['link_label'] ?? '',
             'background' => $background, 'decorative' => $decorative, 'missing' => !$decorative && self::missing($alt, $filename), 'scopes' => $scopes,
             'alt_from_attachment' => !isset($source['alt']) && !$override,
             'version' => Support::hash([$attachment_alt, $file, $id ? get_post_meta($id, '_wp_attachment_metadata', true) : '', $url, $source['alt'] ?? null, $override,

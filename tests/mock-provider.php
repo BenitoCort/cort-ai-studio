@@ -22,10 +22,20 @@ add_filter('pre_http_request', static function ($pre, $args, $url) {
         $plan = ['title' => 'Design Workshop and Agenda', 'alternative_title' => 'Design Workshop Details',
             'description' => 'Review our workshop agenda and explore examples of design prototypes.', 'intent' => 'Find workshop details'];
     }
-    if (in_array($schema, ['cort_ai_seo_alt', 'cort_ai_seo_vision'], true)) {
+    if ($schema === 'cort_ai_seo_image_alt') {
         $context = json_decode($payload['input'][0]['content'][0]['text'] ?? '{}', true);
-        $plan = ['images' => array_map(static fn($image) => ['id' => $image['id'], 'status' => 'descriptive',
-            'alt' => 'Workshop team reviewing printed prototypes', 'reason' => ''], $context['selected_images'] ?? [])];
+        $images = array_values(array_filter($payload['input'][0]['content'], static fn($part) => $part['type'] === 'input_image'));
+        if (!$images && empty($context['cached_visual_observations'])) {
+            return new WP_Error('missing_image', 'Expected image bytes or saved observations in the vision request.');
+        }
+        if (($context['selected_images'][0]['heading'] ?? '') === 'Network failure' && $payload['model'] === 'gpt-6-luna') {
+            return ['response' => ['code' => 429], 'body' => '{"error":{"code":"rate_limit_exceeded"}}', 'headers' => []];
+        }
+        $plan = ['visual' => $images ? 'A circular design and an inscription.' : '', 'images' => array_map(
+            static fn($image) => ['id' => $image['id'], 'status' => 'descriptive', 'reason' => '',
+                'alt' => ($image['heading'] ?? '') === 'Servicios' ? 'Equipo junto a un banco de trabajo' : 'Workshop team reviewing printed prototypes'],
+            array_reverse($context['selected_images'] ?? [])
+        )];
     }
     return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode([
         'id' => 'resp_http_test', 'status' => 'completed', 'usage' => ['input_tokens' => 120, 'output_tokens' => 220],

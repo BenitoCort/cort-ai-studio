@@ -137,11 +137,22 @@
     max-width: 100%;
 }
 
-.cort-seo-vision {
-    padding: 12px;
-    border: 1px solid var(--cort-border);
-    background: var(--cort-seo-soft);
-    border-radius: 8px;
+.cort-seo-image-state {
+    margin: 0 0 6px;
+    font-weight: 600;
+}
+
+.cort-seo-image-state[data-state="failed"] {
+    color: #a32322;
+}
+
+.cort-seo-image-state[data-state="review"] {
+    color: #80500e;
+}
+
+.cort-seo-image-state[data-state="generated"],
+.cort-seo-image-state[data-state="saved"] {
+    color: #14532d;
 }
 
 .cort-seo-fit {

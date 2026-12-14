@@ -53,14 +53,29 @@ function rest(string $path, string $method = 'GET', array $data = [], bool $nonc
     return rest_do_request($request);
 }
 
-function attachment(string $name, string $title, string $alt = '', string $caption = ''): array
+function attachment(string $name, string $title, string $alt = '', string $caption = '', ?string $bytes = null): array
 {
-    $file = wp_upload_bits($name, null, file_get_contents(getenv('CORT_AI_TEST_JPEG')));
+    $file = wp_upload_bits($name, null, $bytes ?? file_get_contents(getenv('CORT_AI_TEST_JPEG')));
     expect(empty($file['error']), 'Could not upload image fixture.');
-    $id = usable(wp_insert_attachment(['post_title' => $title, 'post_excerpt' => $caption, 'post_mime_type' => 'image/jpeg',
+    $id = usable(wp_insert_attachment(['post_title' => $title, 'post_excerpt' => $caption, 'post_mime_type' => wp_check_filetype($name)['type'],
         'post_status' => 'inherit'], $file['file'], 0, true));
     if ($alt !== '') update_post_meta($id, Changes::ALT_META, $alt);
     return ['id' => $id, 'url' => $file['url']];
+}
+
+function pixels(string $format, int $index, string $label = ''): string
+{
+    $image = imagecreatetruecolor(680, 360);
+    $background = imagecolorallocate($image, 235, 240, 245);
+    $color = imagecolorallocate($image, $index, 75, 150);
+    imagefill($image, 0, 0, $background);
+    imagefilledellipse($image, 340, 140, 210 + $index, 90, $color);
+    imagestring($image, 5, 240, 230, $label, $color);
+    ob_start();
+    match ($format) {
+        'png' => imagepng($image), 'webp' => imagewebp($image), default => imagejpeg($image),
+    };
+    return ob_get_clean();
 }
 
 function image_block(array $image, string $alt, string $caption = '', string $attribute = ''): string
@@ -77,9 +92,10 @@ function fixture_post(string $title, string $content = '', string $type = 'page'
         'post_type' => $type]), true));
 }
 
-function image_change(array $image, string $alt, string $scope = 'placement', bool $decorative = false): array
+function image_change(array $image, string $alt, string $scope = 'placement', bool $decorative = false, bool $replace = false): array
 {
-    return ['id' => $image['id'], 'version' => $image['version'], 'alt' => $alt, 'scope' => $scope, 'decorative' => $decorative];
+    return ['id' => $image['id'], 'version' => $image['version'], 'alt' => $alt, 'scope' => $scope,
+        'decorative' => $decorative, 'replace_existing' => $replace];
 }
 
 function for_generation(array $image): array
@@ -90,6 +106,29 @@ function for_generation(array $image): array
 function widget(string $id, string $type, array $settings): array
 {
     return ['id' => $id, 'elType' => 'widget', 'widgetType' => $type, 'settings' => $settings, 'elements' => []];
+}
+
+function drain(Service $service, int $post, array $result): array
+{
+    $steps = 0;
+    while (in_array($result['job']['phase'], ['pending', 'waiting'], true)) {
+        expect(++$steps < 60, 'Image queue did not complete.');
+        if ($result['job']['phase'] === 'waiting') usleep(2100000);
+        $result = usable($service->advance($post, $result['job']['id']));
+    }
+    expect($result['job']['phase'] === 'complete', 'Image queue did not report completion.');
+    return $result;
+}
+
+function alt_request(array $document, array $images, ?string $model = null): array
+{
+    $request = ['kind' => 'alt', 'revision' => $document['revision'], 'images' => array_map(__NAMESPACE__ . '\for_generation', $images)];
+    return $model ? $request + ['model' => $model] : $request;
+}
+
+function image_inputs(array $payload): array
+{
+    return array_values(array_filter($payload['input'][0]['content'], static fn(array $part): bool => $part['type'] === 'input_image'));
 }
 
 $admin = get_user_by('login', 'cort_test_admin');
@@ -112,7 +151,9 @@ $calls = [];
 $queued_response = null;
 $queue = true;
 $return_error = false;
-add_filter('pre_http_request', function ($pre, $args, $url) use (&$calls, &$queued_response, &$queue, &$return_error, $unique_title) {
+$alt_behavior = null;
+$tokens = ['input_tokens' => 91, 'output_tokens' => 57];
+add_filter('pre_http_request', function ($pre, $args, $url) use (&$calls, &$queued_response, &$queue, &$return_error, &$alt_behavior, &$tokens, $unique_title) {
     if (!str_starts_with($url, 'https://api.openai.com/v1/responses')) return new \WP_Error('test_network_blocked', 'Only mocked Responses API requests are allowed.');
     $calls[] = [$args['method'], $url, json_decode($args['body'] ?? '{}', true)];
     if ($return_error) return ['response' => ['code' => 429], 'body' => '{"error":{"code":"rate_limit_exceeded","message":"secret diagnostics"}}', 'headers' => []];
@@ -126,12 +167,23 @@ add_filter('pre_http_request', function ($pre, $args, $url) use (&$calls, &$queu
             'description' => 'Explore our design workshop, see the prototypes and review the agenda before booking.',
             'intent' => 'Compare design workshops'];
     } else {
-        $result = ['images' => array_map(static fn($image) => ['id' => $image['id'], 'status' => 'descriptive',
-            'alt' => $name === 'cort_ai_seo_vision' ? 'Blue notebook beside a ceramic mug' : 'Design team reviewing printed prototypes',
-            'reason' => ''], $input['selected_images'])];
+        $result = ['visual' => 'A circular design with an inscription and a light background.', 'images' => array_map(
+            static fn($image) => ['id' => $image['id'], 'status' => 'descriptive',
+                'alt' => match ($image['heading'] ?? '') {
+                    'Examples' => 'Printed design prototypes shown during a workshop',
+                    'Products' => 'Blue equipment displayed on a workbench',
+                    'Servicios' => 'Equipo junto a un banco de trabajo',
+                    default => 'Workshop team reviewing printed prototypes',
+                }, 'reason' => ''],
+            array_reverse($input['selected_images'])
+        )];
+        if ($alt_behavior) {
+            $result = $alt_behavior($result, $input, image_inputs($payload));
+            if (is_wp_error($result) || isset($result['response'])) return $result;
+        }
     }
     $response = ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode([
-        'id' => 'resp_seo_test', 'status' => 'completed', 'model' => $model, 'usage' => ['input_tokens' => 91, 'output_tokens' => 57],
+        'id' => 'resp_seo_test', 'status' => 'completed', 'model' => $model, 'usage' => $tokens,
         'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => wp_json_encode($result)]]]],
     ])];
     if (!$queue) return $response;
@@ -239,26 +291,182 @@ try {
     echo "PASS One SEO text request, duplicate title handling, background resume, cache, usage and both models\n";
 
     $count = count($calls);
-    $one = usable($service->start($gutenberg, $start + ['kind' => 'alt', 'images' => [for_generation($first)]]));
-    expect(count((array) $one['suggestions']['images']) === 1 && count($calls) === $count + 1, 'Individual alt generation failed.');
-    $batch = $start + ['kind' => 'alt', 'images' => [for_generation($first), for_generation($unknown)]];
-    $alt_results = (array) usable($service->start($gutenberg, $batch))['suggestions']['images'];
-    $payload = end($calls)[2];
-    $targets = json_decode($payload['input'][0]['content'][0]['text'], true)['selected_images'];
-    expect(count($targets) === 1 && $targets[0]['id'] === $unknown['id'] && count($payload['input'][0]['content']) === 1, 'Batch resent a cached or unselected image.');
-    expect($alt_results[$unknown['id']]['status'] === 'needs_vision' && $alt_results[$unknown['id']]['alt'] === '', 'Unsupported visual details were presented.');
-    expect(count($alt_results) === 2 && $alt_results[$first['id']]['status'] === 'descriptive', 'Missing selected metadata alt.');
-    $vision = $start + ['kind' => 'vision', 'images' => [for_generation($unknown)]];
-    verify_error($service->start($gutenberg, $vision), 'consent');
-    verify_error($service->start($gutenberg, array_replace($vision, ['allow_vision' => true, 'images' => [for_generation($first)]])), 'vision');
-    $vision_response = usable($service->start($gutenberg, $vision + ['allow_vision' => true]));
-    $payload = end($calls)[2];
-    $inputs = $payload['input'][0]['content'];
-    expect(count($inputs) === 3 && $inputs[2]['type'] === 'input_image' && str_starts_with($inputs[2]['image_url'], 'data:image/jpeg;base64,')
-        && !isset($payload['tools']), 'Vision must send only the approved local image.');
-    expect(((array) $vision_response['suggestions']['images'])[$unknown['id']]['source'] === 'vision', 'Vision provenance missing.');
+    $one_request = alt_request($initial, [$first]);
+    $queued = usable($service->start($gutenberg, $one_request));
+    expect($queued['job']['phase'] === 'pending' && count($calls) === $count, 'Starting the queue made a billable call before advancing.');
+    expect(usable($service->start($gutenberg, $one_request))['job']['id'] === $queued['job']['id'], 'Duplicate queue was created.');
+    $queue = true;
+    $one = drain($service, $gutenberg, $queued);
+    $one_result = (array) $one['job']['image_results'];
+    $payload = $calls[$count][2];
+    $inputs = image_inputs($payload);
+    $local = base64_decode(explode(',', $inputs[0]['image_url'], 2)[1], true);
+    expect(count($inputs) === 1 && $inputs[0]['detail'] === 'low' && getimagesizefromstring($local)['mime'] === 'image/jpeg'
+        && $payload['model'] === 'gpt-6-luna' && $payload['reasoning']['effort'] === 'none' && !isset($payload['tools']),
+        'The first Generate did not send valid JPEG pixels to Luna in Responses.');
+    expect($one_result[$first['id']]['alt'] === 'Workshop team reviewing printed prototypes'
+        && $one['usage']['input_tokens'] === 273 && count($calls) === $count + 2, 'Individual generation, polling or usage failed.');
+    $batch = alt_request($initial, [$first, $existing, $unknown]);
+    $before_batch = count($calls);
+    $alt_results = (array) drain($service, $gutenberg, usable($service->start($gutenberg, $batch)))['job']['image_results'];
+    $reuse = $calls[$before_batch][2];
+    $data = json_decode($reuse['input'][0]['content'][0]['text'], true);
+    expect(count($alt_results) === 3 && !image_inputs($reuse) && isset($data['cached_visual_observations'])
+        && array_column($data['selected_images'], 'id') === [$existing['id']]
+        && $alt_results[$first['id']]['alt'] !== $alt_results[$existing['id']]['alt'], 'Repeated image pixels or a previous suggestion were not reused correctly.');
+    expect(count($calls) === $before_batch + 2 && !image_inputs(end($calls)[2]), 'Identical image bytes were sent again for another placement.');
+    $no_change = count($calls);
+    drain($service, $gutenberg, usable($service->start($gutenberg, $batch)));
+    expect(count($calls) === $no_change, 'Unchanged image and context were billed again.');
+    $updated_bytes = pixels('jpg', 3);
+    file_put_contents(get_attached_file($generic['id']), $updated_bytes);
+    drain($service, $gutenberg, usable($service->start($gutenberg, alt_request($initial, [$unknown]))));
+    expect(count($calls) === $no_change + 1 && count(image_inputs(end($calls)[2])) === 1, 'Replacing file bytes did not invalidate the vision cache.');
+    expect(!Placements::read($gutenberg) && get_post_meta($photo['id'], Changes::ALT_META, true) === 'Original library alternative', 'Generate wrote an alt without approval.');
+    echo "PASS First-click multimodal generation, individual polling, reused pixels, contextual alt, byte invalidation and manual save protection\n";
+
+    $logo_bytes = pixels('png', 9, 'A & A Insulation');
+    $private_chunk = 'tEXt' . "Comment\0CORT_PRIVATE_IMAGE_METADATA";
+    $logo_bytes = substr($logo_bytes, 0, 33) . pack('N', strlen($private_chunk) - 4) . $private_chunk
+        . pack('N', crc32($private_chunk)) . substr($logo_bytes, 33);
+    $logo = attachment('image-701.png', 'img', '', '', $logo_bytes);
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    wp_update_attachment_metadata($logo['id'], wp_generate_attachment_metadata($logo['id'], get_attached_file($logo['id'])));
+    $logo_post = fixture_post('A & A Insulation', image_block($logo, '', 'Official company logo'));
+    $logo_document = usable($analyzer->read($logo_post));
+    $alt_behavior = static function (array $result, array $data, array $inputs): array {
+        expect(count($inputs) === 1 && str_starts_with($inputs[0]['image_url'], 'data:image/png;base64,'), 'Logo was not sent as PNG.');
+        $bytes = base64_decode(explode(',', $inputs[0]['image_url'], 2)[1], true);
+        expect(!str_contains($bytes, 'CORT_PRIVATE_IMAGE_METADATA'), 'Private image metadata was sent to OpenAI.');
+        $width = getimagesizefromstring($bytes)[0];
+        if ($inputs[0]['detail'] === 'low') {
+            expect($width === 300, 'The WordPress medium image was not preferred.');
+            $result['visual'] = '';
+            $result['images'][0] = array_replace($result['images'][0], ['status' => 'needs_detail', 'alt' => '', 'reason' => 'Small logo lettering']);
+        } else {
+            expect($width === 680, 'Higher detail did not use the available larger image.');
+            $result['images'][0]['alt'] = 'A & A Insulation logo';
+        }
+        return $result;
+    };
+    $logo_start = count($calls);
+    $logo_response = drain($service, $logo_post, usable($service->start($logo_post, alt_request($logo_document, $logo_document['images']))));
+    expect(count($calls) === $logo_start + 2 && $logo_response['job']['image_results']->{$logo_document['images'][0]['id']}['alt'] === 'A & A Insulation logo',
+        'A detailed logo response did not reach the correct image.');
+    expect($calls[$logo_start][2]['model'] === $calls[$logo_start + 1][2]['model'], 'Detail escalation changed models.');
+    $alt_behavior = null;
+    echo "PASS PNG logo, reduced WordPress variant, metadata stripping and one high-detail attempt on the chosen model\n";
+
+    $linked_markup = '<!-- wp:html --><a href="/" aria-label="Inicio"><img src="' . esc_url($logo['url']) .
+        '" class="wp-image-' . $logo['id'] . '" alt=""></a><!-- /wp:html -->';
+    $linked_post = fixture_post('A & A Insulation en español', $linked_markup);
+    $linked = usable($analyzer->read($linked_post));
+    $alt_behavior = static function (array $result, array $data): array {
+        expect($data['selected_images'][0]['purpose'] === 'home link' && $data['selected_images'][0]['link_label'] === 'Inicio',
+            'The context of a linked image was lost.');
+        $result['images'][0] = array_replace($result['images'][0], ['status' => 'decorative', 'alt' => '',
+            'reason' => 'El enlace ya tiene un nombre accesible.']);
+        return $result;
+    };
+    $functional = drain($service, $linked_post, usable($service->start($linked_post, alt_request($linked, $linked['images']))));
+    expect($functional['job']['image_results']->{$linked['images'][0]['id']}['status'] === 'decorative'
+        && !Placements::read($linked_post), 'A decorative suggestion was not returned for review or was saved automatically.');
+    $alt_behavior = null;
+
+    $bulk_markup = '';
+    $mime_seen = [];
+    $missing_upload = null;
+    for ($index = 0; $index < 20; ++$index) {
+        $format = ['jpg', 'png', 'webp'][$index % 3];
+        $bytes = pixels($format, 30 + $index, $index % 2 ? 'Servicio' : 'Product');
+        $fixture = attachment('img-20-' . $index . '.' . $format, 'img', '', '', $bytes);
+        if ($index === 7) $missing_upload = [get_attached_file($fixture['id']), $bytes];
+        $heading = $index === 11 ? 'Network failure' : ($index % 2 ? 'Servicios' : 'Products');
+        $bulk_markup .= '<!-- wp:heading --><h2>' . $heading . '</h2><!-- /wp:heading -->' . image_block($fixture, '', 'Placement ' . $index);
+    }
+    $bulk_markup .= image_block($photo, 'Existing left alone') . image_block($decor, '', '', ' role="presentation"');
+    unlink($missing_upload[0]);
+    $bulk_post = fixture_post('Vision queue of twenty ' . $suffix, $bulk_markup, 'post');
+    $bulk_document = usable($analyzer->read($bulk_post));
+    $bulk_images = array_values(array_filter($bulk_document['images'], static fn(array $item): bool => $item['missing']));
+    expect(count($bulk_images) === 20, 'The missing filter included an existing or decorative alternative.');
+    $alt_behavior = static function (array $result, array $data, array $inputs) use (&$mime_seen): array {
+        expect(count($inputs) === 1, 'The queue did not isolate a distinct attachment.');
+        $bytes = base64_decode(explode(',', $inputs[0]['image_url'], 2)[1], true);
+        $mime_seen[getimagesizefromstring($bytes)['mime']] = true;
+        if ($data['selected_images'][0]['heading'] === 'Network failure') {
+            return ['response' => ['code' => 429], 'body' => '{"error":{"code":"rate_limit_exceeded","message":"NEVER_SHOW_PROVIDER_BODY"}}', 'headers' => []];
+        }
+        return $result;
+    };
+    $before_bulk = count($calls);
+    $bulk_request = alt_request($bulk_document, $bulk_images, 'gpt-6.1-terra');
+    $bulk_result = drain($service, $bulk_post, usable($service->start($bulk_post, $bulk_request)));
+    $bulk_results = (array) $bulk_result['job']['image_results'];
+    $failures = array_filter($bulk_results, static fn(array $item): bool => $item['status'] === 'failed');
+    expect(count($bulk_results) === 20 && count($failures) === 2 && count($calls) === $before_bulk + 19
+        && !str_contains(wp_json_encode($failures), 'NEVER_SHOW_PROVIDER_BODY'), 'Bulk generation did not isolate file and API failures.');
+    expect(count($mime_seen) === 3 && $calls[$before_bulk][2]['model'] === 'gpt-6.1-terra'
+        && $bulk_results[$bulk_images[0]['id']]['alt'] === 'Blue equipment displayed on a workbench'
+        && $bulk_results[$bulk_images[1]['id']]['alt'] === 'Equipo junto a un banco de trabajo', 'Format coverage or contextual placement mapping failed.');
+    $alt_behavior = null;
+    file_put_contents($missing_upload[0], $missing_upload[1]);
+    $retry = alt_request($bulk_document, array_values(array_intersect_key(array_column($bulk_images, null, 'id'), $failures)), 'gpt-6.1-terra');
+    $before_retry = count($calls);
+    $retry_result = drain($service, $bulk_post, usable($service->start($bulk_post, $retry)));
+    expect(count($calls) === $before_retry + 2 && count((array) $retry_result['job']['image_results']) === 2, 'Retry did not stay scoped to failed placements.');
+    $review = usable($service->analyze($bulk_post, Settings::DEFAULT_MODEL, 'gpt-6.1-terra'));
+    expect(count((array) $review['suggestions']['images']) === 20, 'Successful image results were lost after retry.');
+    expect($review['model'] === 'gpt-6-luna' && $review['image_model'] === 'gpt-6.1-terra', 'The two model selectors were coupled.');
+    echo "PASS Twenty placements, JPEG/PNG/WebP, Luna and Terra, per-row rate/file errors and limited retry with saved review results\n";
+
+    $broken = attachment('broken.jpg', 'img', '', '', '<svg></svg>');
+    $distinct = attachment('img-distinct.webp', 'img', '', '', pixels('webp', 84));
+    $partial_post = fixture_post('Partial structured output ' . $suffix, image_block($distinct, '', 'First view') .
+        image_block($distinct, '', 'Second view') . image_block($broken, '', 'Invalid image') . image_block($logo, '', 'Another logo usage'));
+    $partial_doc = usable($analyzer->read($partial_post));
+    $alt_behavior = static function (array $result, array $data): array {
+        if (count($result['images']) === 2) {
+            $result['images'][0]['alt'] = str_repeat('Long word ', 16);
+        }
+        return $result;
+    };
+    $partial = drain($service, $partial_post, usable($service->start($partial_post, alt_request($partial_doc, $partial_doc['images']))));
+    $partial = (array) $partial['job']['image_results'];
+    $partial_ids = array_column($partial_doc['images'], 'id');
+    expect(array_map(static fn(string $id): string => $partial[$id]['status'], $partial_ids) === ['descriptive', 'failed', 'failed', 'descriptive']
+        && str_contains($partial[$partial_doc['images'][2]['id']]['reason'], 'unsupported'), 'An invalid row or image erased the valid suggestions.');
+    $alt_behavior = null;
+
+    $short = $config;
+    $short['budget'] = 0.010;
+    $settings->save($short);
+    $tokens = ['input_tokens' => 5000, 'output_tokens' => 100];
+    $budget_post = fixture_post('Image generation budget ' . $suffix, image_block($photo, '') . image_block($distinct, ''));
+    $budget_doc = usable($analyzer->read($budget_post));
+    $before_budget = count($calls);
+    $budget_result = drain($service, $budget_post, usable($service->start($budget_post, alt_request($budget_doc, $budget_doc['images'], 'gpt-6.1-terra'))));
+    expect(count($calls) === $before_budget + 1 && $budget_result['usage']['estimated_usd'] === 0.0055
+        && str_contains($budget_result['job']['image_results']->{$budget_doc['images'][1]['id']}['reason'], 'budget'), 'Cost limits were not enforced across the requested queue.');
+    $settings->save($config);
+    $tokens = ['input_tokens' => 91, 'output_tokens' => 57];
+    $network_post = fixture_post('Network interruption ' . $suffix, image_block($distinct, '', 'Interrupted upload') . image_block($photo, '', 'Next image'));
+    $network_doc = usable($analyzer->read($network_post));
+    $alt_behavior = static function (array $result, array $data): array|\WP_Error {
+        return $data['selected_images'][0]['caption'] === 'Interrupted upload'
+            ? new \WP_Error('http_request_failed', 'PROVIDER_DEBUG redacted') : $result;
+    };
+    $network = drain($service, $network_post, usable($service->start($network_post, alt_request($network_doc, $network_doc['images']))));
+    expect($network['usage']['usage_incomplete'] === 1 && $network['usage']['input_tokens'] === 91
+        && $network['job']['image_results']->{$network_doc['images'][0]['id']}['status'] === 'failed'
+        && $network['job']['image_results']->{$network_doc['images'][1]['id']}['status'] === 'descriptive'
+        && !str_contains(wp_json_encode($network), 'PROVIDER_DEBUG'), 'A connection failure interrupted the queue, misstated usage or exposed HTTP details.');
+    $alt_behavior = null;
+    $before_cooldown = count($calls);
+    drain($service, $network_post, usable($service->start($network_post, alt_request($network_doc, [$network_doc['images'][0]]))));
+    expect(count($calls) === $before_cooldown, 'An uncertain submission was retransmitted immediately.');
     expect(count(array_filter($calls, static fn(array $call): bool => !str_contains($call[1], '/responses'))) === 0, 'An image generation or web endpoint was called.');
-    echo "PASS Individual and multi-selected alt requests, overlap deduplication and opt-in vision\n";
+    echo "PASS Link context, decorative review, partial output, malformed file, budget and connection uncertainty\n";
 
     $keys = $initial['seo']['keys'];
     $metadata = ['title' => $unique_title, 'description' => 'Explore the workshop agenda and see confirmed design examples.'];
@@ -289,9 +497,13 @@ try {
     $latest = usable($analyzer->read($gutenberg));
     $shared = ['approved' => true, 'revision' => $latest['revision'], 'images' => [image_change($latest['images'][0], 'Updated shared library alt', 'attachment')]];
     verify_error($service->save($gutenberg, $shared), 'shared');
+    verify_error($service->save($gutenberg, $shared + ['confirm_shared' => true]), 'replace_alt');
+    $shared['images'][0]['replace_existing'] = true;
     usable($service->save($gutenberg, $shared + ['confirm_shared' => true]));
     expect(get_post_meta($photo['id'], Changes::ALT_META, true) === 'Updated shared library alt' &&
         usable($analyzer->read($blog))['images'][0]['alt'] === 'Independent blog alternative', 'Attachment alt did not persist independently.');
+    $native_image = new \WP_HTML_Tag_Processor(wp_get_attachment_image($photo['id'], 'full'));
+    expect($native_image->next_tag('IMG') && $native_image->get_attribute('alt') === 'Updated shared library alt', 'WordPress did not render the approved Media Library alt.');
     $flex_current = usable($analyzer->read($flex));
     $classic_current = usable($analyzer->read($classic));
     $flex_alt = 'Prototypes shown in the Flexbox workshop';
@@ -299,7 +511,7 @@ try {
     foreach ([[$flex_current, $flex_alt, $elementor_raw], [$classic_current, $classic_alt, $classic_raw]] as [$document, $alt, $raw]) {
         $id = $document['id'];
         usable($service->save($id, ['approved' => true, 'revision' => $document['revision'],
-            'images' => [image_change(end($document['images']), $alt)]]));
+            'images' => [image_change(end($document['images']), $alt, 'placement', false, true)]]));
         expect(get_post_meta($id, '_elementor_data', true) === $raw && get_post_status($id) === 'publish', 'Elementor widget JSON or post status changed.');
     }
     echo "PASS Safe Gutenberg and Elementor image placement, decoration and shared attachment scopes\n";
@@ -332,7 +544,7 @@ try {
     expect($failed['job']['phase'] === 'failed' && !str_contains($failed['job']['error'], 'secret diagnostics'), 'HTTP errors leaked provider details.');
     echo "PASS Conflicting attachment edits, other-editor lock, rollback, budget and safe HTTP errors\n";
     echo 'FIXTURE ' . wp_json_encode(['provider' => $provider, 'gutenberg' => $gutenberg, 'flex' => $flex, 'classic' => $classic,
-        'blog' => $blog, 'photo' => $photo['id'], 'title' => $metadata['title'], 'description' => $metadata['description'],
+        'blog' => $blog, 'bulk' => $bulk_post, 'logo' => $logo_post, 'photo' => $photo['id'], 'title' => $metadata['title'], 'description' => $metadata['description'],
         'gutenberg_alt' => $place_alt, 'flex_alt' => $flex_alt, 'classic_alt' => $classic_alt]) . "\n";
 } finally {
     $settings->save($original_settings);
