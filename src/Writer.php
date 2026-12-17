@@ -229,6 +229,9 @@ final class Writer
         $options = $state['options'];
         $state['category_context'] = $this->drafts->category_context($options['category_id']);
         $state['internal'] = $options['internal'] ? $this->sources->internal($options['topic'], $options['keyword']) : [];
+        if (Article::slots($options) && VisualPlanning::enhanced($options)) {
+            $state['visual_history'] = VisualHistory::recent($options, $state['profile']);
+        }
 
         $quote = Usage::quote(
             $this->article->request($state),
@@ -364,7 +367,8 @@ final class Writer
             return;
         }
 
-        $article = $this->article->decode($response, $state['options']);
+        $article = $this->article->decode($response, $state['options'], $state['visual_history'] ?? []);
+        unset($state['visual_history']);
         if (is_wp_error($article)) {
             $state['steps']['text'] = 'completed';
             $state['phase'] = 'validate';
@@ -440,7 +444,7 @@ final class Writer
             $state['phase'] = 'finish';
             return;
         }
-        $existing = $this->images->existing($job['post_id'], $job['request_id'], $slot);
+        $existing = $this->saved_image($job, $slot);
         if ($existing) {
             $this->images->ensure_alt($existing, $plan['alt']);
             $this->next_image($job, $slot, $existing);
@@ -455,9 +459,11 @@ final class Writer
             return;
         }
 
+        $prompt = $plan['generation_prompt'] ?? $this->images->prompt($plan, $state['style'], $options['size']);
+        $state['images'][$slot]['generation_prompt'] = $prompt;
         $this->checkpoint($job, 'image_request');
         $context = Diagnostics::operation($job, 'writer');
-        $response = $this->api->image($this->images->prompt($plan, $state['style'], $options['size']), $options['size'], $options['quality'], $context);
+        $response = $this->api->image($prompt, $options['size'], $options['quality'], $context);
         if (is_wp_error($response)) {
             $state['dispatch'] = '';
             if (!empty($response->get_error_data()['uncertain'])) $this->uncertain($job, $quote);
@@ -497,7 +503,7 @@ final class Writer
             $state['phase'] = 'finish';
             return;
         }
-        $attachment = $this->images->existing($job['post_id'], $job['request_id'], $slot);
+        $attachment = $this->saved_image($job, $slot);
         if ($attachment) {
             $this->images->ensure_alt($attachment, $state['images'][$slot]['alt']);
             $this->next_image($job, $slot, $attachment);
@@ -516,6 +522,13 @@ final class Writer
         }
         $this->image_warning($job, $slot, __('The temporary image could not be recovered. The draft is preserved.', 'cort-ai-studio'));
         $this->next_image($job, $slot);
+    }
+
+    private function saved_image(array $job, string $slot): int
+    {
+        $attachment = $job['state']['attachments'][$slot] ?? 0;
+        return $attachment && get_post_type($attachment) === 'attachment'
+            ? $attachment : $this->images->existing($job['post_id'], $job['request_id'], $slot);
     }
 
     private function store_image(array &$job, string $slot, mixed $encoded, bool $held, array $evidence = []): void
@@ -539,6 +552,10 @@ final class Writer
         $state = &$job['state'];
         if ($attachment) {
             $state['attachments'][$slot] = $attachment;
+            if (!VisualHistory::record($attachment, $job['post_id'], $slot, $state['options']['topic'], $state['images'][$slot])) {
+                $this->pause_step($job, Diagnostics::make('database'), 'resume');
+                return;
+            }
             Progress::mark($state, 'image', 'recovered');
         } else {
             $state['steps']['image'] = 'needs_review';
@@ -597,7 +614,7 @@ final class Writer
                 $this->warn($job, __('Review the subheadings. No H2 in the saved draft contains the full focus keyword.', 'cort-ai-studio'));
             }
             if ($attachments && !$this->drafts->has_keyword_image($id, $content, $attachments, $keyword)) {
-                $this->warn($job, __('Review the image alt text. The full focus keyword was not found in the saved alt text for a generated image in the draft.', 'cort-ai-studio'));
+                $this->warn($job, __('Review the image alt text. Include the focus keyword when it accurately describes the image.', 'cort-ai-studio'));
             }
         }
         if ($options['seo']) {
@@ -707,7 +724,9 @@ final class Writer
         switch ($state['phase']) {
             case 'image':
                 $slot = array_key_first($state['images']);
-                $this->image_warning($job, $slot, __('The operation continued without this image.', 'cort-ai-studio'));
+                $this->image_warning($job, $slot, isset($state['attachments'][$slot])
+                    ? __('The image was saved. Visual history needs review.', 'cort-ai-studio')
+                    : __('The operation continued without this image.', 'cort-ai-studio'));
                 $this->next_image($job, $slot);
                 break;
             case 'metadata':

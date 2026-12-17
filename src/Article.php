@@ -10,6 +10,11 @@ final class Article
     public const CUSTOM_MIN = 300;
     public const CUSTOM_MAX = 3000;
 
+    private const LEGACY_IMAGE_INSTRUCTIONS = <<<'PROMPT'
+For each requested image slot, write a descriptive title, accessible alt text in the article language, and a realistic visual prompt free of lettering, fake logos, and unsupported claims about the business. If primary_keyword is provided, plan at least one informative scene that illustrates it and use the exact phrase in that scene's descriptive alt text. Prioritize a content image, or use the featured image if it is the only slot. Use the featured slot with after_section 0. For content images select a fitting, one-based H2 section index in after_section and use different sections where possible. Return an empty images array when no slots were requested.
+PROMPT;
+    private const STANDARD_IMAGE_INSTRUCTIONS = 'For each requested image slot, write a descriptive title, accessible alt text in the article language, and a realistic visual prompt free of lettering, fake logos, and unsupported claims about the business. Include the complete focus phrase in an informative alt when it accurately describes the planned scene, preferably for a content image. Use the featured slot with after_section 0 to show the main idea. For content images illustrate a specific idea from the assigned section. Use a fitting, one-based H2 index in after_section and use different sections where possible.';
+
     public static function lengths(): array
     {
         return [
@@ -121,6 +126,10 @@ final class Article
         if ($count === false || $count < 0 || $count > 2) {
             return $this->error('images', __('Choose zero, one, or two content images.', 'cort-ai-studio'));
         }
+        $diversity = Text::choice($input['visual_diversity'] ?? VisualPlanning::DEFAULT_MODE, VisualPlanning::modes(), '');
+        if ($diversity === '' && ($count > 0 || !empty($input['featured']))) {
+            return $this->error('images', __('Choose an available visual diversity option.', 'cort-ai-studio'));
+        }
         $category_id = filter_var($input['category_id'] ?? 0, FILTER_VALIDATE_INT);
         if ($category_id === false || $category_id < 0 || ($category_id && !term_exists($category_id, 'category'))) {
             return $this->error('category', __('Select an existing category or match suggestions to existing categories.', 'cort-ai-studio'));
@@ -149,6 +158,7 @@ final class Article
             'require_sources' => ($input['external'] ?? false) && ($input['require_sources'] ?? false),
             'featured' => $input['featured'] ?? false,
             'image_count' => $count,
+            'visual_diversity' => $diversity ?: VisualPlanning::DEFAULT_MODE,
             'size' => Text::choice($input['size'] ?? null, Settings::sizes(), $settings['size']),
             'quality' => Text::choice($input['quality'] ?? null, Settings::qualities(), $settings['quality']),
         ];
@@ -161,6 +171,13 @@ final class Article
         $selection = self::tone_selection($o, $profile);
         $tones = $selection['tones'] ?: $selection['default_tones'];
         $profile['preferred_language'] = Settings::language($profile['preferred_language'])['name'];
+        $slots = self::slots($o);
+        $enhanced = $slots && VisualPlanning::enhanced($o);
+        $image_instructions = match (true) {
+            $enhanced => VisualPlanning::INSTRUCTIONS,
+            $slots && isset($o['visual_diversity']) => self::STANDARD_IMAGE_INSTRUCTIONS,
+            default => self::LEGACY_IMAGE_INSTRUCTIONS,
+        };
         $output_limit = match ($o['effort']) {
             'max' => 30000,
             'high' => 18000,
@@ -186,8 +203,8 @@ For an inline link, add a line.links entry with an exact, contiguous, descriptiv
 
 Generate a short slug. If SEO is requested, write an SEO title up to 50 characters and a meta description up to 150 characters, including spaces. Lead with the complete primary keyword if it fits naturally. If seo_title_power_words are supplied, use at least one of them that accurately describes the article. Also provide a shorter seo_title_short with the same editorial angle and tone. Preserve the keyword, a power word, and any meaningful number that fits. Use a number only when it matches the content. When no power words are supplied, leave seo_title_short empty. If SEO is disabled, return empty SEO fields. Suggest at most three category names and eight concise tags. Prefer relevant categories from the supplied list.
 
-For each requested image slot, write a descriptive title, accessible alt text in the article language, and a realistic visual prompt free of lettering, fake logos, and unsupported claims about the business. If primary_keyword is provided, plan at least one informative scene that illustrates it and use the exact phrase in that scene's descriptive alt text. Prioritize a content image, or use the featured image if it is the only slot. Use the featured slot with after_section 0. For content images select a fitting, one-based H2 section index in after_section and use different sections where possible. Return an empty images array when no slots were requested.
-PROMPT,
+PROMPT
+            . "\n" . $image_instructions,
             'input' => wp_json_encode([
                 'brief' => [
                     'topic' => $o['topic'],
@@ -205,19 +222,20 @@ PROMPT,
                 'external_sources' => Sources::for_prompt($state['external'] ?? []),
                 'external_research_notes' => $state['research_notes'] ?? '',
                 'existing_categories' => $state['category_context'] ?? [],
-                'image_slots' => self::slots($o),
-                'visual_style' => self::slots($o) ? $state['style'] : '',
+                'image_slots' => $slots,
+                'visual_style' => $slots ? $state['style'] : '',
+                ...($enhanced ? ['recent_visual_concepts' => VisualHistory::for_prompt($state['visual_history'] ?? [])] : []),
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'text' => ['format' => [
                 'type' => 'json_schema',
                 'name' => 'cort_ai_blog_article',
                 'strict' => true,
-                'schema' => $this->schema(),
+                'schema' => $this->schema($enhanced),
             ]],
         ];
     }
 
-    public function decode(array $response, array $options): array|WP_Error
+    public function decode(array $response, array $options, array $visual_history = []): array|WP_Error
     {
         $body = OpenAI::structured($response);
         if (is_wp_error($body)) return $body;
@@ -251,7 +269,7 @@ PROMPT,
             $article['meta_description'] = Text::plain($body['meta_description'] ?? '', 150) ?: Text::cut($article['intro'][0]['text'], 150);
         }
         $this->ensure_keyword_heading($article['sections'], $options['keyword']);
-        $article['images'] = $this->image_plans($body['images'] ?? null, $options, $article);
+        $article['images'] = $this->image_plans($body['images'] ?? null, $options, $article, $visual_history);
 
         return $article;
     }
@@ -323,7 +341,7 @@ PROMPT,
         return '<!-- cort-ai-studio:' . $request_id . ':' . $slot . ' -->';
     }
 
-    private function schema(): array
+    private function schema(bool $enhanced): array
     {
         $text = ['type' => 'string'];
         $object = static fn(array $properties): array => [
@@ -337,6 +355,16 @@ PROMPT,
             'text' => $text,
             'links' => $array($object(['source_id' => $text, 'anchor' => $text])),
         ]);
+        $image = [
+            'slot' => ['type' => 'string', 'enum' => ['featured', 'content_1', 'content_2']],
+            'after_section' => ['type' => 'integer'],
+        ];
+        if ($enhanced) {
+            $direction = $object(VisualPlanning::direction_fields());
+            $image += ['direction' => $direction, 'alternatives' => $array($direction)];
+        } else {
+            $image += ['title' => $text, 'alt' => $text, 'prompt' => $text];
+        }
 
         return $object([
             'title' => $text,
@@ -356,13 +384,7 @@ PROMPT,
             'call_to_action' => $line,
             'categories' => $array($text),
             'tags' => $array($text),
-            'images' => $array($object([
-                'slot' => ['type' => 'string', 'enum' => ['featured', 'content_1', 'content_2']],
-                'after_section' => ['type' => 'integer'],
-                'title' => $text,
-                'alt' => $text,
-                'prompt' => $text,
-            ])),
+            'images' => $array($object($image)),
         ]);
     }
 
@@ -453,11 +475,12 @@ PROMPT,
         return array_slice(array_values(array_unique(array_filter($names))), 0, $limit);
     }
 
-    private function image_plans(mixed $input, array $options, array $article): array
+    private function image_plans(mixed $input, array $options, array $article, array $visual_history): array
     {
         $plans = [];
         $used_sections = [];
         $total = count($article['sections']);
+        $enhanced = VisualPlanning::enhanced($options);
         foreach (self::slots($options) as $slot) {
             $entry = [];
             foreach (array_slice(is_array($input) ? $input : [], 0, 6) as $candidate) {
@@ -467,7 +490,7 @@ PROMPT,
                 }
             }
             $position = $slot === 'featured' ? 0 : (int) ($entry['after_section'] ?? 0);
-            if ($slot !== 'featured' && ($position < 1 || $position > $total || isset($used_sections[$position]))) {
+            if ($slot !== 'featured' && ($position < 1 || $position > $total || (!$enhanced && isset($used_sections[$position])))) {
                 $position = max(1, (int) ceil($total * ($slot === 'content_1' ? 1 / 3 : 2 / 3)));
                 for ($i = 0; $i < $total && isset($used_sections[$position]); ++$i) {
                     $position = $position % $total + 1;
@@ -477,12 +500,15 @@ PROMPT,
             $subject = $position > 0 ? $article['sections'][$position - 1]['heading'] : $article['title'];
             $plans[$slot] = [
                 'after_section' => $position,
+                'focus' => $subject,
                 'title' => Text::plain($entry['title'] ?? '', 140) ?: Text::cut($subject, 140),
                 'alt' => Text::plain($entry['alt'] ?? '', 180) ?: Text::cut($subject, 180),
                 'prompt' => Text::plain($entry['prompt'] ?? '', 1400) ?: ('Editorial image about ' . $subject),
             ];
+            if ($enhanced) $plans[$slot] = VisualPlanning::candidates($entry, $plans[$slot]);
         }
-        if ($plans && $options['keyword'] !== '') {
+        if ($enhanced) return VisualPlanning::select($plans, $visual_history, $options['language']);
+        if ($plans && $options['keyword'] !== '' && !isset($options['visual_diversity'])) {
             $this->ensure_keyword_image($plans, $options);
         }
         return $plans;

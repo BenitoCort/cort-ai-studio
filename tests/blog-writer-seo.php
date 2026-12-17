@@ -107,8 +107,8 @@ function article(string $language): array
         'categories' => [],
         'tags' => [],
         'images' => [
-            ['slot' => 'featured', 'after_section' => 0, 'title' => 'Poolside kit', 'alt' => 'A sample bottle beside the pool', 'prompt' => 'Wide view of a pool with a sample bottle on the edge.'],
-            ['slot' => 'content_1', 'after_section' => 1, 'title' => 'Water sample', 'alt' => $es ? 'Una persona compara la muestra con una escala de color' : 'A technician compares a color strip during pool water testing', 'prompt' => 'Close-up of a hand comparing a pool test strip with a color chart.'],
+            ['slot' => 'featured', 'after_section' => 0, 'title' => 'Poolside kit', 'alt' => 'A sample bottle for pool water testing beside the pool', 'prompt' => 'Wide view of a pool with a sample bottle on the edge.'],
+            ['slot' => 'content_1', 'after_section' => 1, 'title' => 'Water sample', 'alt' => $es ? 'Una persona compara una tira con una escala durante la medición del cloro' : 'A technician compares a color strip during pool water testing', 'prompt' => 'Close-up of a hand comparing a pool test strip with a color chart.'],
         ],
     ];
 }

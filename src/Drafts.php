@@ -22,6 +22,11 @@ final class Drafts
         return defined('RANK_MATH_VERSION') || class_exists('RankMath\Helper');
     }
 
+    public static function was_generated_for(int $id, string $request): bool
+    {
+        return get_post_meta($id, self::ORIGIN, true) === $request;
+    }
+
     private static function yoast_active(): bool
     {
         return defined('WPSEO_VERSION') || class_exists('WPSEO_Meta');

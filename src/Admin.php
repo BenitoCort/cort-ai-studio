@@ -184,10 +184,10 @@ final class Admin
         exit;
     }
 
-    private function select(string $id, string $name, array $choices, string|int $value): void
+    private function select(string $id, string $name, array $choices, string|int $value, string $description_id = ''): void
     {
         ?>
-        <select id="<?php echo esc_attr($id); ?>" name="<?php echo esc_attr($name); ?>">
+        <select id="<?php echo esc_attr($id); ?>" name="<?php echo esc_attr($name); ?>"<?php if ($description_id !== '') : ?> aria-describedby="<?php echo esc_attr($description_id); ?>"<?php endif; ?>>
             <?php foreach ($choices as $key => $label) : ?>
                 <option value="<?php echo esc_attr((string) $key); ?>" <?php selected((string) $key, (string) $value); ?>>
                     <?php echo esc_html($label); ?>

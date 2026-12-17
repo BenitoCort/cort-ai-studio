@@ -1,7 +1,7 @@
 === Cort AI Studio ===
 Requires at least: 6.5
 Requires PHP: 8.1
-Stable tag: 1.3.9
+Stable tag: 1.3.10
 
 Generate editable WordPress blog drafts with OpenAI, blended writing tones, optional research and images, and usage tracking.
 Create and edit native classic/Flexbox Elementor pages through reviewed draft previews, explicit approval, and operation backups. Atomic V4 authoring is not included.
@@ -12,6 +12,12 @@ Classic widget capability contracts support PRO Elements without requiring offic
 AI SEO Optimizer reviews SEO titles, meta descriptions and selected image alternatives for existing WordPress pages and posts. It supports Rank Math, Yoast SEO and local metadata, with editable suggestions, explicit approval and backups.
 
 == Changelog ==
+
+= 1.3.10 =
+* Add Enhanced Diversity to AI Blog Writer with a distinct visual concept for the featured image and each illustrated section.
+* Use recent related image concepts from the same site and check similar directions in PHP within the existing article request.
+* Keep the chosen image prompt and caption through recovery and record successful concepts on their Media Library attachments.
+* Offer Standard for conventional image planning. Alt text can use the focus phrase when it describes the selected scene.
 
 = 1.3.9 =
 * Select and combine up to 14 writing tones in AI Blog Writer with accessible chips, a selection count, and a live Combined Editorial Voice summary.

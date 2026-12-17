@@ -59,8 +59,18 @@ try {
     }
     await page.setViewportSize({width: 400, height: 900});
     await page.locator('[name="topic"]').fill('Browser reliability fixture');
+    const diversity = page.getByLabel('Visual Diversity', {exact: true});
+    assert.equal(await diversity.isVisible(), false, 'The visual control should be hidden without image slots.');
     await page.locator('[name="featured"]').check();
+    assert.equal(await diversity.inputValue(), 'enhanced');
+    assert.equal(await diversity.getAttribute('aria-describedby'), 'cort-visual-diversity-help');
+    assert.ok(await page.locator('#cort-visual-diversity-help').isVisible());
+    await diversity.selectOption('standard');
     await page.locator('[name="seo"]').uncheck();
+    const start = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return request.method() === 'POST' && (url.searchParams.get('rest_route') || url.pathname).endsWith('/jobs');
+    });
     const inBackground = page.waitForResponse(async (response) => {
         const url = new URL(response.url());
         if (!(url.searchParams.get('rest_route') || url.pathname).endsWith('/advance') || response.status() !== 200) return false;
@@ -68,6 +78,7 @@ try {
         return job.progress?.some((step) => step.id === 'text' && step.status === 'running');
     });
     await page.getByRole('button', {name: 'Generate Article'}).click();
+    assert.equal((await start).postDataJSON().visual_diversity, 'standard');
     const first = await (await inBackground).json();
     assert.ok(first.id);
     const current = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/jobs/current') ||
@@ -104,7 +115,7 @@ try {
     await history.getByRole('button', {name: 'Clear Error History'}).click();
     await history.getByRole('button', {name: 'Clear reports'}).click();
     await history.getByText('No matching reports.').waitFor();
-    console.log('PASS responsive tone chips, keyboard, saved defaults, persisted blend on reload, partial draft recovery and diagnostics');
+    console.log('PASS responsive tone chips, visual diversity control, keyboard, saved defaults, persisted blend on reload, partial draft recovery and diagnostics');
 } finally {
     await browser.close();
 }

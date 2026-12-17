@@ -2,6 +2,7 @@
 use CortAIStudio\Article;
 use CortAIStudio\Settings;
 use CortAIStudio\Usage;
+use CortAIStudio\VisualPlanning;
 
 defined('ABSPATH') || exit;
 
@@ -134,6 +135,11 @@ $module_header = [
                             <div class="cort-ai-field">
                                 <label for="cort-quality"><?php esc_html_e('Quality', 'cort-ai-studio'); ?></label>
                                 <?php $this->select('cort-quality', 'quality', Settings::qualities(), $settings['quality']); ?>
+                            </div>
+                            <div class="cort-ai-field cort-ai-full">
+                                <label for="cort-visual-diversity"><?php esc_html_e('Visual Diversity', 'cort-ai-studio'); ?></label>
+                                <?php $this->select('cort-visual-diversity', 'visual_diversity', VisualPlanning::modes(), VisualPlanning::DEFAULT_MODE, 'cort-visual-diversity-help'); ?>
+                                <p class="description" id="cort-visual-diversity-help"><?php esc_html_e('Reduce repetitive image concepts across blog posts while maintaining relevance and brand consistency.', 'cort-ai-studio'); ?></p>
                             </div>
                         </div>
                     </fieldset>

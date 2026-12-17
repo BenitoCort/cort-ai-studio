@@ -1,4 +1,4 @@
-# Cort AI Studio 1.3.9
+# Cort AI Studio 1.3.10
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
@@ -39,6 +39,8 @@ La clave guardada en Settings se almacena en una opción de WordPress sin autolo
 | AI Page Builder | Planificación visual y composición en dos solicitudes, jerarquía tipográfica, once patrones de sección, tarjetas, overlays, gradientes, hover y movimiento reducido. Tres tamaños responsive, selección contextual de medios sin repetición por defecto y comprobaciones antes del guardado. Permite elegir Default, Full Width o Canvas para páginas nuevas; conserva el layout de las existentes. |
 | AI SEO Optimizer | Título SEO, metadescripción y alternativas basadas en visión, con selección masiva, revisión y respaldo. Compatibilidad con WordPress clásico, Gutenberg, Elementor Classic y Flexbox. |
 
+En **Image generation → Visual Diversity**, **Enhanced Diversity** planifica una idea para la destacada y una para cada sección ilustrada. Usa conceptos de imágenes recientes y relacionadas del sitio para variar escenas y encuadres dentro de su estilo de marca. **Standard** usa la planificación convencional. [Planificación de imágenes, historial y pruebas](docs/blog-writer-images.md).
+
 El generador inicia con SEO y enlaces internos activados. La búsqueda externa y las imágenes se activan en cada artículo. El título y la descripción SEO propios quedan disponibles para edición y copia. Su publicación en el HTML público se gestiona desde un plugin SEO o la configuración del tema.
 
 En **Writing tones**, el contador y **Combined Editorial Voice** se actualizan al marcar o desmarcar tonos. **Clear selection** vuelve a la voz predeterminada y **Restore defaults** marca los tonos predeterminados cuando hay alguno. Si la selección queda vacía, el generador usa los tonos guardados en el perfil, sus preferencias editoriales de texto libre o **Professional**, en ese orden. Las instrucciones adicionales del artículo tienen prioridad. La solicitud de texto existente combina los tonos en una voz coherente. Una generación en curso recupera su selección y sus valores predeterminados guardados al iniciarla.
@@ -65,6 +67,7 @@ Las etapas de texto y búsqueda solicitan el modo de ejecución en segundo plano
 | `src/Diagnostics.php`, `src/ErrorHistory.php`, `src/Progress.php`, `src/Retry.php` | Clasificación, historial, estados de recuperación y política de reintentos. |
 | `src/Writer.php`, `src/Jobs.php`, `src/Usage.php` | Flujo por etapas, recuperación, persistencia y cálculo de consumo. |
 | `src/Drafts.php`, `src/Images.php` | Entradas, metadatos SEO, taxonomías y archivos de medios de WordPress. |
+| `src/VisualPlanning.php`, `src/VisualSimilarity.php`, `src/VisualHistory.php` | Dirección de cada imagen, comparación de escenas y registro en la Biblioteca de medios. |
 | `src/SeoOptimizer/` | Análisis semántico, generación en segundo plano, caché, integración SEO y guardado verificado de metadatos aprobados. |
 | `views/`, `assets/` | Páginas administrativas y controles del navegador. |
 
