@@ -117,15 +117,18 @@ $module_header = [
             </div>
         </fieldset>
     </form>
-    <p class="cort-ai-notice cort-ai-notice--error" data-error role="alert" hidden></p>
+    <div class="cort-ai-diagnostic-stack" data-error role="alert" hidden></div>
     <section class="cort-ai-card cort-ai-result cort-pb-result" data-result hidden aria-live="polite">
         <div class="cort-ai-section-heading cort-ai-result-head cort-ai-card--dark"><h2 class="cort-ai-pill cort-ai-pill--state" data-stage></h2><p data-summary></p></div>
         <progress class="cort-ai-progress" data-progress aria-label="<?php esc_attr_e('Page Builder proposal progress', 'cort-ai-studio'); ?>" hidden></progress>
+        <ol data-steps class="cort-ai-operation-steps" aria-label="Page Builder stages" hidden></ol>
+        <div data-diagnostics class="cort-ai-diagnostic-stack" hidden></div>
+        <div data-recovery class="cort-ai-recovery" hidden></div>
         <div class="cort-ai-inset" data-image-placeholders hidden></div>
         <div data-design-report class="cort-pb-design-report cort-ai-inset" hidden></div>
         <dl data-usage class="cort-ai-result-details cort-ai-result-stats"></dl><ul data-warnings class="cort-ai-warnings" hidden></ul>
         <ol data-changes class="cort-pb-changes"></ol>
-        <div class="cort-ai-actions"><button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume / Verify', 'cort-ai-studio'); ?></button><button type="button" class="button" data-discard hidden><?php esc_html_e('Discard proposal', 'cort-ai-studio'); ?></button><button type="button" class="button" data-refresh><?php esc_html_e('Refresh status', 'cort-ai-studio'); ?></button><a class="button" data-edit hidden><?php esc_html_e('Edit in Elementor', 'cort-ai-studio'); ?></a></div>
+        <div class="cort-ai-actions"><button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume Operation', 'cort-ai-studio'); ?></button><button type="button" class="button" data-discard hidden><?php esc_html_e('Discard proposal', 'cort-ai-studio'); ?></button><button type="button" class="button" data-refresh><?php esc_html_e('Refresh status', 'cort-ai-studio'); ?></button><a class="button" data-edit hidden><?php esc_html_e('Edit in Elementor', 'cort-ai-studio'); ?></a></div>
         <div data-preview-panel hidden>
             <div class="cort-ai-actions cort-pb-preview-tools cort-ai-inset">
                 <button type="button" class="button" data-load-preview><?php esc_html_e('Load real Elementor preview', 'cort-ai-studio'); ?></button>

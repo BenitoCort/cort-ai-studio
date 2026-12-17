@@ -73,6 +73,7 @@ function finish(Service $service, Repository $repo, array $row): array {
         $claimed = $repo->claim($row['id']);
         if ($claimed) { $claimed['state']['retry_at'] = 0; $repo->store($claimed); }
         $row = usable($service->advance($row['id']));
+        if ($row['pause']) break;
     }
     return $row;
 }
@@ -204,6 +205,7 @@ test('A failed Elementor save rolls back the published page', function () use ($
     try { $row = approve($service, $row); }
     finally { remove_filter('elementor/document/save/data', $filter, 99); }
     check($row['status'] === 'preview', 'Failed application was marked successful.');
+    check(($row['diagnostics'][0]['code'] ?? '') === 'elementor', 'Elementor validation did not reach the diagnostic report.');
     check($adapter->fingerprint(usable($adapter->snapshot($sourceId))) === $adapter->fingerprint($before), 'Failed application did not roll back.');
 });
 test('Preview tampering and active editor locks prevent writes', function () use ($service, $repo, &$nextPlan, &$sourceId) {
@@ -252,7 +254,7 @@ test('Duplicate requests do not duplicate drafts or billable submissions', funct
 test('An uncertain API submission is not retried or silently billed as complete', function () use ($service, $repo, &$transportFailure, &$calls) {
     release_cooldown(); $transportFailure = true;
     $row = finish($service, $repo, usable($service->start(options()))); $transportFailure = false;
-    check($row['status'] === 'failed' && $row['usage']['usage_incomplete'], 'Uncertain call not identified.');
+    check($row['status'] === 'generating' && $row['confirmation_required'] && $row['usage']['usage_incomplete'], 'Uncertain call not identified.');
     $count = count($calls); usable($service->advance($row['id'])); check(count($calls) === $count, 'Uncertain call was retried.');
 });
 test('Image failure preserves the native page proposal', function () use ($service, $repo, &$nextPlan) {
@@ -260,6 +262,8 @@ test('Image failure preserves the native page proposal', function () use ($servi
     $nextPlan['sections'][0]['columns'][0]['widgets'][] = $image;
     $nextPlan['images'] = [['ref' => 'generated_1', 'title' => 'Editorial image', 'alt' => 'Accessible generated image', 'prompt' => 'A realistic abstract workspace, no lettering.']];
     $row = finish($service, $repo, usable($service->start(options('create', 0, ['image_count' => 1]))));
+    check($row['can_skip'] && $row['confirmation_required'], 'The failed image should allow skipping or a confirmed retry.');
+    $row = finish($service, $repo, usable($service->advance($row['id'], 'skip', false, $row['recovery_id'])));
     check($row['status'] === 'preview' && count($row['warnings']) > 0, json_encode($row['warnings']));
     usable($service->discard($row['id']));
 });
@@ -270,7 +274,7 @@ if (getenv('CORT_AI_TEST_JPEG') && is_file(getenv('CORT_AI_TEST_JPEG'))) test('G
     $before = count($calls);
     try { $row = finish($service, $repo, usable($service->start(options('create', 0, ['image_count' => 1])))); }
     finally { $imageFailure = true; }
-    check($row['status'] === 'preview', json_encode($row['warnings']));
+    check($row['status'] === 'preview', json_encode([$row['warnings'], $row['pause']]));
     check($row['image_placeholders']['count'] === 0 && $row['usage']['images'] === 1
         && array_column(array_slice($calls, $before), 1) === ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/images/generations'], 'The assigned image did not resolve after one authorized request.');
     $snapshot = usable($adapter->snapshot($row['preview_id']));
@@ -308,7 +312,7 @@ test('An unavailable OpenAI model is reported without provider response details'
     $modelUnavailable = true;
     try {
         $row = finish($service, $repo, usable($service->start(options())));
-        check($row['status'] === 'failed' && str_contains(implode(' ', $row['warnings']), 'model is unavailable'), 'The provider model error was not explained.');
+        check($row['status'] === 'failed' && ($row['diagnostics'][0]['code'] ?? '') === 'model', 'The provider model error was not explained.');
         check(!str_contains(wp_json_encode($row), 'Raw provider details'), 'Raw provider error leaked.');
     } finally {
         $modelUnavailable = false;

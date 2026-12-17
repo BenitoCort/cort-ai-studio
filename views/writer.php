@@ -33,13 +33,16 @@ $module_header = [
                 <h2 class="cort-ai-pill cort-ai-pill--state" data-stage></h2>
             </div>
             <div class="cort-ai-actions">
-                <button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume generation', 'cort-ai-studio'); ?></button>
+                <button type="button" class="button button-primary" data-resume hidden><?php esc_html_e('Resume Operation', 'cort-ai-studio'); ?></button>
                 <button type="button" class="button" data-stop hidden><?php esc_html_e('Cancel generation', 'cort-ai-studio'); ?></button>
             </div>
         </div>
         <progress class="cort-ai-progress" data-progress aria-label="<?php esc_attr_e('Article generation progress', 'cort-ai-studio'); ?>" hidden></progress>
         <p data-run-message hidden></p>
-        <p data-error class="cort-ai-notice cort-ai-notice--error" role="alert" hidden></p>
+        <ol data-steps class="cort-ai-operation-steps" aria-label="Article generation stages" hidden></ol>
+        <div data-error class="cort-ai-diagnostic-stack" role="alert" hidden></div>
+        <div data-diagnostics class="cort-ai-diagnostic-stack" aria-live="polite" hidden></div>
+        <div data-recovery class="cort-ai-recovery" hidden></div>
         <div class="cort-ai-result-body" data-result hidden></div>
     </section>
 
@@ -104,6 +107,7 @@ $module_header = [
                         <label><input type="checkbox" name="seo" checked> <?php esc_html_e('Generate SEO metadata', 'cort-ai-studio'); ?></label>
                         <label><input type="checkbox" name="internal" checked> <?php esc_html_e('Include internal links', 'cort-ai-studio'); ?></label>
                         <label><input type="checkbox" name="external"> <?php esc_html_e('Include external links with web research', 'cort-ai-studio'); ?></label>
+                        <label data-require-sources hidden><input type="checkbox" name="require_sources"> <?php esc_html_e('Require verified sources before writing', 'cort-ai-studio'); ?></label>
                     </fieldset>
                     <fieldset class="cort-ai-checks cort-ai-full" <?php disabled(!$uploads); ?>>
                         <legend><?php esc_html_e('Image generation', 'cort-ai-studio'); ?></legend>

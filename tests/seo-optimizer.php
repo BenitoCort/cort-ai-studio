@@ -111,9 +111,16 @@ function widget(string $id, string $type, array $settings): array
 function drain(Service $service, int $post, array $result): array
 {
     $steps = 0;
-    while (in_array($result['job']['phase'], ['pending', 'waiting'], true)) {
+    while (in_array($result['job']['phase'], ['pending', 'waiting', 'retry_submit'], true)) {
         expect(++$steps < 60, 'Image queue did not complete.');
         if ($result['job']['phase'] === 'waiting') usleep(2100000);
+        if ($result['job']['phase'] === 'pending') expect($result['job']['retry_ms'] <= 500, 'A completed request delayed the next image.');
+        if ($result['job']['phase'] === 'retry_submit') {
+            $store = new RequestStore();
+            $record = usable($store->read($post));
+            $record['state']['job']['retry_at'] = 0;
+            expect(is_string($store->replace($post, $record['raw'], $record['state'])), 'Could not advance the simulated backoff.');
+        }
         $result = usable($service->advance($post, $result['job']['id']));
     }
     expect($result['job']['phase'] === 'complete', 'Image queue did not report completion.');
@@ -182,14 +189,15 @@ add_filter('pre_http_request', function ($pre, $args, $url) use (&$calls, &$queu
             if (is_wp_error($result) || isset($result['response'])) return $result;
         }
     }
+    $id = 'resp_seo_test_' . count($calls);
     $response = ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode([
-        'id' => 'resp_seo_test', 'status' => 'completed', 'model' => $model, 'usage' => $tokens,
+        'id' => $id, 'status' => 'completed', 'model' => $model, 'usage' => $tokens,
         'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => wp_json_encode($result)]]]],
     ])];
     if (!$queue) return $response;
     $queue = false;
     $queued_response = $response;
-    return ['response' => ['code' => 200], 'headers' => [], 'body' => '{"id":"resp_seo_test","status":"queued"}'];
+    return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode(['id' => $id, 'status' => 'queued'])];
 }, 10, 3);
 
 try {
@@ -404,7 +412,7 @@ try {
     $bulk_result = drain($service, $bulk_post, usable($service->start($bulk_post, $bulk_request)));
     $bulk_results = (array) $bulk_result['job']['image_results'];
     $failures = array_filter($bulk_results, static fn(array $item): bool => $item['status'] === 'failed');
-    expect(count($bulk_results) === 20 && count($failures) === 2 && count($calls) === $before_bulk + 19
+    expect(count($bulk_results) === 20 && count($failures) === 2 && count($calls) === $before_bulk + 22
         && !str_contains(wp_json_encode($failures), 'NEVER_SHOW_PROVIDER_BODY'), 'Bulk generation did not isolate file and API failures.');
     expect(count($mime_seen) === 3 && $calls[$before_bulk][2]['model'] === 'gpt-6.1-terra'
         && $bulk_results[$bulk_images[0]['id']]['alt'] === 'Blue equipment displayed on a workbench'
@@ -463,7 +471,7 @@ try {
         && !str_contains(wp_json_encode($network), 'PROVIDER_DEBUG'), 'A connection failure interrupted the queue, misstated usage or exposed HTTP details.');
     $alt_behavior = null;
     $before_cooldown = count($calls);
-    drain($service, $network_post, usable($service->start($network_post, alt_request($network_doc, [$network_doc['images'][0]]))));
+    verify_error($service->start($network_post, alt_request($network_doc, [$network_doc['images'][0]])), 'confirm_retry');
     expect(count($calls) === $before_cooldown, 'An uncertain submission was retransmitted immediately.');
     expect(count(array_filter($calls, static fn(array $call): bool => !str_contains($call[1], '/responses'))) === 0, 'An image generation or web endpoint was called.');
     echo "PASS Link context, decorative review, partial output, malformed file, budget and connection uncertainty\n";
@@ -541,7 +549,8 @@ try {
     $settings->save($config);
     $return_error = true;
     $failed = usable($service->start($blog, $new_request));
-    expect($failed['job']['phase'] === 'failed' && !str_contains($failed['job']['error'], 'secret diagnostics'), 'HTTP errors leaked provider details.');
+    expect($failed['job']['phase'] === 'retry_submit' && $failed['job']['diagnostics'][0]['code'] === 'rate'
+        && !str_contains(wp_json_encode($failed), 'secret diagnostics'), 'HTTP errors leaked provider details or skipped controlled retry.');
     echo "PASS Conflicting attachment edits, other-editor lock, rollback, budget and safe HTTP errors\n";
     echo 'FIXTURE ' . wp_json_encode(['provider' => $provider, 'gutenberg' => $gutenberg, 'flex' => $flex, 'classic' => $classic,
         'blog' => $blog, 'bulk' => $bulk_post, 'logo' => $logo_post, 'photo' => $photo['id'], 'title' => $metadata['title'], 'description' => $metadata['description'],

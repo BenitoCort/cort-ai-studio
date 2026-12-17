@@ -1,6 +1,7 @@
 <?php
 namespace CortAIStudio\SeoOptimizer;
 
+use CortAIStudio\Diagnostics;
 use WP_Error;
 
 defined('ABSPATH') || exit;
@@ -43,8 +44,10 @@ final class ImageSource
         $url = wp_get_attachment_image_url($id, $detail === 'low' ? 'medium' : 'large');
         $url = $url ?: wp_get_attachment_url($id);
         if (is_string($url) && $this->public_url($url)) {
+            $started = microtime(true);
             $http = wp_safe_remote_get($url, ['timeout' => 4, 'redirection' => 0, 'limit_response_size' => self::MAX_BYTES + 1]);
-            if (!is_wp_error($http) && (int) wp_remote_retrieve_response_code($http) === 200) {
+            $status = is_wp_error($http) ? null : ((int) wp_remote_retrieve_response_code($http) ?: null);
+            if ($status === 200) {
                 $mime = strtolower(trim(explode(';', (string) wp_remote_retrieve_header($http, 'content-type'), 2)[0]));
                 $image = $this->validate(wp_remote_retrieve_body($http));
                 if (is_wp_error($image)) return $image;
@@ -54,6 +57,11 @@ final class ImageSource
                 }
                 return $this->type_error();
             }
+            return Diagnostics::make('media_source', [], [
+                'http_status' => $status, 'elapsed_ms' => (int) round((microtime(true) - $started) * 1000), 'timeout_seconds' => 4,
+                'wordpress_code' => is_wp_error($http) ? Diagnostics::wordpress_identifier($http->get_error_code()) : null,
+                'usage_status' => 'not_applicable',
+            ], 'cort_ai_seo_vision_file');
         }
         return Fields::error('vision_file', __('The attachment file is missing or unreadable. Check its file permissions or public Media Library URL.', 'cort-ai-studio'));
     }

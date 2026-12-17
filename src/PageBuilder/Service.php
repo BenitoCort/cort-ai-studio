@@ -2,7 +2,10 @@
 namespace CortAIStudio\PageBuilder;
 
 use CortAIStudio\Images;
+use CortAIStudio\Diagnostics;
 use CortAIStudio\OpenAI;
+use CortAIStudio\Progress;
+use CortAIStudio\Retry;
 use CortAIStudio\Settings;
 use CortAIStudio\Text;
 use CortAIStudio\Usage;
@@ -83,6 +86,7 @@ final class Service
         if (in_array($options['operation'], ['remove', 'reorder'], true)) {
             $state['plan'] = ['sections' => [], 'updates' => [], 'images' => [], 'summary' => $options['operation'] === 'remove' ? 'Remove the selected section and its children.' : 'Move the selected section to the chosen position.'];
             $state['stage'] = 'prepare_preview';
+            $state['steps'] = ['design_submit' => 'skipped', 'submit' => 'skipped', 'images' => 'skipped'];
         } else {
             if ($this->settings->api_key() === '') return Support::error('key', __('Configure your OpenAI API key in Settings.', 'cort-ai-studio'));
             $payload = $this->blueprint->request($state);
@@ -92,10 +96,12 @@ final class Service
             if ($state['budget'] > 0 && $quote > $state['budget']) return Support::error('budget', sprintf(__('Planned cost %s exceeds the article/page spending limit. Adjust the options or Settings.', 'cort-ai-studio'), Usage::dollars($quote)));
         }
         $row = $this->repository->create($options, $state);
-        return $row ? $this->view($row) : Support::error('storage', __('Could not record the proposal. Another proposal may already be active.', 'cort-ai-studio'), 409);
+        $row ??= $this->repository->request(get_current_user_id(), $options['request_id']);
+        if ($row) return $this->view($row);
+        return $this->repository->active(get_current_user_id()) ? Support::error('active', __('Resume or discard your current Page Builder proposal first.', 'cort-ai-studio'), 409) : $this->storage_error();
     }
 
-    public function advance(int $id): array|WP_Error
+    public function advance(int $id, string $action = '', bool $confirmed = false, string $error_id = ''): array|WP_Error
     {
         $row = $this->allowed($id);
         if (is_wp_error($row)) return $row;
@@ -104,14 +110,20 @@ final class Service
         $row = $this->repository->claim($id);
         if (!$row) return $this->get($id);
         if (!in_array($row['status'], ['generating', 'applying', 'restoring'], true)) return $this->commit($row);
+        if (($row['state']['retry_at'] ?? 0) > time() || !$this->authorize_recovery($row['state'], $action, $confirmed, $error_id)) return $this->commit($row);
         ignore_user_abort(true);
+        Diagnostics::watch(Diagnostics::operation($row, 'page_builder'));
         try {
-            unset($row['state']['paused']);
-            if (in_array($row['state']['dispatch'], ['apply', 'restore'], true)) {
+            unset($row['state']['paused'], $row['state']['failure'], $row['state']['retry_at']);
+            $stage = $row['state']['stage'];
+            if ($action === 'skip') {
+                $this->skip_image($row);
+            } elseif (in_array($row['state']['dispatch'], ['apply', 'restore'], true)) {
                 $this->recover_write($row);
             } elseif ($row['state']['dispatch'] === 'submit') {
-                $row['usage']['usage_incomplete'] = 1;
-                $this->fail($row, __('A previous OpenAI submission could not be confirmed. It was not repeated to avoid duplicate charges.', 'cort-ai-studio'));
+                $this->uncertain($row, (float) ($row['state']['quote'] ?? 0));
+                $row['state']['dispatch'] = '';
+                $this->pause($row, Diagnostics::make('content', [], ['retry' => 'confirm', 'usage_status' => 'unknown']), 'confirm');
             } elseif (str_starts_with($row['state']['dispatch'], 'image')) {
                 $this->recover_image($row);
             } else {
@@ -120,10 +132,11 @@ final class Service
                     case 'poll': $this->poll($row); break;
                     case 'prepare_preview':
                         $preview = $this->previews->create($row);
-                        if (is_wp_error($preview)) $this->fail($row, $preview->get_error_message());
+                        if (is_wp_error($preview)) $this->pause($row, $preview, 'resume', 'preview');
                         else {
                             $row['preview_id'] = $preview;
                             $row['state']['stage'] = !empty($row['state']['plan']['images']) ? 'images' : 'save_preview';
+                            if ($row['state']['stage'] === 'save_preview') $row['state']['steps']['images'] = 'skipped';
                             $row['state']['image_index'] = 0;
                         }
                         break;
@@ -132,12 +145,17 @@ final class Service
                     default: $this->fail($row, __('The saved proposal stage is invalid.', 'cort-ai-studio'));
                 }
             }
+            if ($stage !== $row['state']['stage'] && empty($row['state']['paused']) && $row['status'] !== 'failed') {
+                Progress::mark($row['state'], $stage, 'recovered');
+            }
         } catch (Throwable $error) {
-            error_log('Cort AI Page Builder operation ' . $id . ': ' . get_class($error));
             $durable = $this->repository->find($id);
             if (!$durable || $durable['lease_token'] !== $row['lease_token']) return $this->storage_error();
             $row = $durable;
-            $row['state']['paused'] = __('WordPress interrupted this stage. Resume to recover saved progress.', 'cort-ai-studio');
+            $context = Diagnostics::operation($row, 'page_builder');
+            $report = $error instanceof \RuntimeException && $error->getMessage() === 'checkpoint_failed'
+                ? Diagnostics::make('database', $context) : Diagnostics::throwable($error, $context);
+            $this->pause($row, $report, 'resume');
         }
         return $this->commit($row);
     }
@@ -146,22 +164,28 @@ final class Service
     {
         $planning = $row['state']['stage'] === 'design_submit' && $this->blueprint instanceof DesignPlanning;
         $payload = $planning ? $this->blueprint->design_request($row['state']) : $this->blueprint->request($row['state']);
-        if (strlen((string) wp_json_encode($payload)) > 90000) { $this->fail($row, __('The planned page context exceeds the supported request size.', 'cort-ai-studio')); return; }
+        if (strlen((string) wp_json_encode($payload)) > 90000) { $this->fail($row, Diagnostics::make('request_size')); return; }
         $row['state']['response_kind'] = $planning ? 'design' : 'page';
         $quote = Usage::quote($payload, $row['state']['rates']);
-        if ($this->over_budget($row, $quote)) { $this->fail($row, __('The remaining budget is too low for this proposal.', 'cort-ai-studio')); return; }
+        if ($this->over_budget($row, $quote)) { $this->fail($row, Diagnostics::make('budget')); return; }
         $row['state']['quote'] = $quote;
         $this->checkpoint($row, 'submit');
-        $response = $this->api->start($payload);
+        $context = Diagnostics::operation($row, 'page_builder');
+        $response = $this->api->start($payload, $context);
         if (is_wp_error($response)) {
-            if (!empty($response->get_error_data()['uncertain'])) $row['usage']['usage_incomplete'] = 1;
-            $this->fail($row, $this->generation_error($row, $response, true));
+            $row['state']['dispatch'] = '';
+            if (!empty($response->get_error_data()['uncertain'])) $this->uncertain($row, $quote);
+            $retry = $response->get_error_data()['diagnostic']['retry'];
+            if (Retry::schedule($row['state'], $response)) Progress::report($row['state'], $response, $context, 'retry_scheduled');
+            elseif (in_array($retry, ['safe', 'confirm'], true)) $this->pause($row, $response, $retry);
+            else $this->fail($row, $response, $this->generation_error($row, $response, true));
             return;
         }
-        $id = $response['id'] ?? '';
-        if (!is_string($id) || !preg_match('/^resp_[a-zA-Z0-9_-]{1,240}$/D', $id)) {
-            $row['usage']['usage_incomplete'] = 1;
-            $this->fail($row, __('OpenAI did not return a recoverable response ID.', 'cort-ai-studio'));
+        $id = OpenAI::response_id($response['id'] ?? null);
+        if ($id === null) {
+            $this->measure($row, $response);
+            $row['state']['dispatch'] = '';
+            $this->pause($row, Diagnostics::make('response_id', $context, OpenAI::evidence($response) + ['retry' => 'confirm']), 'confirm');
             return;
         }
         $row['state']['response_id'] = $id;
@@ -169,33 +193,36 @@ final class Service
         $row['state']['stage'] = 'poll';
         $row['state']['dispatch'] = '';
         $row['state']['retry_at'] = time() + 2;
+        unset($row['state']['retry_attempt']);
+        $this->checkpoint($row, '');
         if (!in_array($response['status'] ?? '', ['queued', 'in_progress'], true)) $this->response($row, $response);
     }
 
     private function poll(array &$row): void
     {
-        $response = $this->api->retrieve($row['state']['response_id']);
+        $context = Diagnostics::operation($row, 'page_builder');
+        $response = $this->api->retrieve($row['state']['response_id'], $context);
         if (is_wp_error($response)) {
-            if ($row['model'] === Models::SOL && in_array($response->get_error_code(), ['cort_ai_model', 'cort_ai_permission'], true)) {
-                $row['usage']['usage_incomplete'] = 1;
-                $this->fail($row, $this->generation_error($row, $response));
+            if (($response->get_error_data()['diagnostic']['code'] ?? '') !== 'response_missing' && time() < $row['state']['deadline']) {
+                if (Retry::schedule($row['state'], $response, 'deadline')) Progress::report($row['state'], $response, $context, 'retry_scheduled', null, ['usage_status' => 'pending']);
+                else $this->pause($row, $response, 'resume', null, ['usage_status' => 'pending']);
                 return;
             }
-            if (time() < $row['state']['deadline']) {
-                if (!empty($response->get_error_data()['uncertain']) || $response->get_error_code() === 'cort_ai_rate') $row['state']['retry_at'] = time() + 8;
-                else $row['state']['paused'] = $response->get_error_message();
-                return;
-            }
-            $row['usage']['usage_incomplete'] = 1;
-            $this->fail($row, $response->get_error_message());
+            $this->lost_response($row, $response);
             return;
         }
+        unset($row['state']['retry_attempt']);
+        Progress::mark($row['state'], 'poll', 'recovered');
         if (in_array($response['status'] ?? '', ['queued', 'in_progress'], true)) {
             if (time() >= $row['state']['deadline']) {
-                $cancelled = $this->api->cancel($row['state']['response_id']);
+                $cancelled = $this->api->cancel($row['state']['response_id'], $context);
                 if (!is_wp_error($cancelled) && ($cancelled['status'] ?? '') === 'completed') { $this->response($row, $cancelled); return; }
-                $row['usage']['usage_incomplete'] = 1;
-                $this->fail($row, __('The proposal exceeded its waiting window. Check OpenAI for any unconfirmed usage.', 'cort-ai-studio'));
+                if (!is_wp_error($cancelled) && ($cancelled['status'] ?? '') === 'cancelled') {
+                    $this->measure($row, $cancelled);
+                    $this->fail($row, Diagnostics::make('response_window', $context, OpenAI::evidence($cancelled)));
+                } else {
+                    $this->lost_response($row, is_wp_error($cancelled) ? $cancelled : Diagnostics::make('response_window', $context, OpenAI::evidence($response)));
+                }
             } else $row['state']['retry_at'] = time() + 4;
             return;
         }
@@ -204,27 +231,27 @@ final class Service
 
     private function response(array &$row, array $response): void
     {
-        $usage = Usage::from_response($response, $row['model'], $row['state']['rates'], false);
-        $row['usage'] = Usage::add($row['usage'], $usage);
-        if ($usage['usage_incomplete']) $row['state']['reserve'] += $row['state']['quote'] ?? 0;
+        $this->measure($row, $response);
         unset($row['state']['response_id'], $row['state']['retry_at']);
         if (($response['status'] ?? '') !== 'completed') {
-            $this->fail($row, $this->generation_error($row, $this->api->response_error($response)));
+            $error = $this->api->response_error($response, Diagnostics::operation($row, 'page_builder'));
+            $this->fail($row, $error, $this->generation_error($row, $error));
             return;
         }
         if (($row['state']['response_kind'] ?? '') === 'design' && $this->blueprint instanceof DesignPlanning) {
             $direction = $this->blueprint->decode_design($response, $row['state']);
-            if (is_wp_error($direction)) { $this->fail($row, $direction->get_error_message()); return; }
+            if (is_wp_error($direction)) { $this->fail($row, $direction, evidence: OpenAI::evidence($response)); return; }
             $this->record_design($row['state'], $direction);
+            Progress::mark($row['state'], 'poll', 'recovered');
             $row['state']['stage'] = 'submit';
             unset($row['state']['response_kind']);
             return;
         }
         $plan = $this->blueprint->decode($response);
-        if (is_wp_error($plan)) { $this->fail($row, $plan->get_error_message()); return; }
+        if (is_wp_error($plan)) { $this->fail($row, $plan, evidence: OpenAI::evidence($response)); return; }
         if (!empty($row['state']['create_plan'])) {
             $plan = (new CreatePagePlan())->normalize($plan, $row['state']);
-            if (is_wp_error($plan)) { $this->fail($row, $plan->get_error_message()); return; }
+            if (is_wp_error($plan)) { $this->fail($row, $plan, evidence: OpenAI::evidence($response)); return; }
             $this->record_design($row['state'], $plan['direction']);
             unset($plan['direction']);
         }
@@ -280,6 +307,7 @@ final class Service
         $plan['images'] = array_values(array_filter($plan['images'], static fn(array $image): bool => in_array($image['ref'], $refs, true)));
         foreach (array_diff(array_keys($seen), $refs) as $unused) unset($row['state']['media'][$unused]);
         $row['state']['plan'] = $plan;
+        Progress::mark($row['state'], 'poll', 'recovered');
         $row['state']['stage'] = 'prepare_preview';
     }
 
@@ -288,26 +316,48 @@ final class Service
         $state = &$row['state'];
         $plan = $state['plan']['images'][$state['image_index']] ?? null;
         if (!$plan || $state['image_index'] >= $state['options']['image_count']) { $state['stage'] = 'save_preview'; return; }
-        if (!current_user_can('upload_files')) { $state['warnings'][] = __('Images were skipped because upload permission changed.', 'cort-ai-studio'); $state['stage'] = 'save_preview'; return; }
+        if (!current_user_can('upload_files')) {
+            Progress::report($state, Diagnostics::make('permission'), Diagnostics::operation($row, 'page_builder'), 'skipped', null, ['severity' => 'warning']);
+            $state['warnings'][] = __('Images were skipped because upload permission changed.', 'cort-ai-studio');
+            $state['steps']['images'] = 'skipped';
+            $state['stage'] = 'save_preview';
+            return;
+        }
+        $existing = $this->images->existing($row['preview_id'], $row['request_id'], $plan['ref']);
+        if ($existing) {
+            $this->finish_image($row, $plan, $existing);
+            return;
+        }
         $quote = Usage::image_estimate($state['rates'], $state['options']['quality']);
-        if ($this->over_budget($row, $quote)) { $state['warnings'][] = __('Remaining images were skipped because of the estimated spending limit.', 'cort-ai-studio'); $state['stage'] = 'save_preview'; return; }
-        if (function_exists('set_time_limit')) @set_time_limit(150);
+        if ($this->over_budget($row, $quote)) {
+            Progress::report($state, Diagnostics::make('budget'), Diagnostics::operation($row, 'page_builder'), 'skipped', null, ['severity' => 'warning']);
+            $state['warnings'][] = __('Remaining images were skipped because of the estimated spending limit.', 'cort-ai-studio');
+            $state['steps']['images'] = 'skipped';
+            $state['stage'] = 'save_preview';
+            return;
+        }
         $this->checkpoint($row, 'image_request');
         $visual_style = $state['design_plan']['visual_style'] ?? '';
         $style = trim($state['style'] . "\n" . (PageStyles::briefs()[$visual_style] ?? ''));
-        $response = $this->api->image($this->images->prompt($plan, $style, $state['options']['size'], $visual_style !== ''), $state['options']['size'], $state['options']['quality']);
+        $context = Diagnostics::operation($row, 'page_builder');
+        $response = $this->api->image($this->images->prompt($plan, $style, $state['options']['size'], $visual_style !== ''), $state['options']['size'], $state['options']['quality'], $context);
         if (is_wp_error($response)) {
-            if (!empty($response->get_error_data()['uncertain'])) { $row['usage']['usage_incomplete'] = 1; $state['reserve'] += $quote; }
-            $state['warnings'][] = $response->get_error_message();
-        } else {
-            $row['usage'] = Usage::add($row['usage'], Usage::from_image($response, $state['rates'], $state['options']['quality']));
-            $this->checkpoint($row, 'image_media');
-            $attachment = $this->images->save($row['preview_id'], $row['request_id'], $plan['ref'], $plan, $response['data'][0]['b64_json'] ?? null);
-            if (is_wp_error($attachment)) $state['warnings'][] = $attachment->get_error_message();
-            else $this->record_image($row, $plan, $attachment);
+            $state['dispatch'] = '';
+            if (!empty($response->get_error_data()['uncertain'])) $this->uncertain($row, $quote);
+            $retry = $response->get_error_data()['diagnostic']['retry'];
+            if (Retry::schedule($state, $response)) Progress::report($state, $response, $context, 'retry_scheduled');
+            else $this->pause($row, $response, in_array($retry, ['safe', 'confirm'], true) ? $retry : 'skip');
+            return;
         }
-        $state['dispatch'] = '';
-        ++$state['image_index'];
+        $usage = Usage::from_image($response, $state['rates']);
+        $state['usage_records'] ??= [];
+        if (Usage::record($row['usage'], $state['usage_records'], $usage, $response['_cort_http']['request_id'] ?? $plan['ref']) && $usage['usage_incomplete']) {
+            $this->uncertain($row, max(0.0, $quote - $usage['estimated_usd']));
+        }
+        $this->checkpoint($row, 'image_media');
+        $encoded = $response['data'][0]['b64_json'] ?? null;
+        $held = $this->images->hold($row['request_id'], $plan['ref'], $encoded);
+        $this->store_image($row, $plan, $encoded, $held, OpenAI::evidence($response));
     }
 
     private function recover_image(array &$row): void
@@ -316,15 +366,55 @@ final class Service
         $plan = $state['plan']['images'][$state['image_index']] ?? null;
         if ($plan) {
             $attachment = $this->images->existing($row['preview_id'], $row['request_id'], $plan['ref']);
-            if ($attachment) $this->record_image($row, $plan, $attachment);
-            else $state['warnings'][] = __('An interrupted image was skipped to avoid a duplicate charge. The page proposal is preserved.', 'cort-ai-studio');
+            if ($attachment) { $this->finish_image($row, $plan, $attachment); return; }
+            $encoded = $this->images->held($row['request_id'], $plan['ref']);
+            if ($state['dispatch'] === 'image_media' && $encoded !== null) { $this->store_image($row, $plan, $encoded, true); return; }
             if ($state['dispatch'] === 'image_request') {
-                $row['usage']['usage_incomplete'] = 1;
-                $state['reserve'] += Usage::image_estimate($state['rates'], $state['options']['quality']);
+                $this->uncertain($row, Usage::image_estimate($state['rates'], $state['options']['quality']));
+                $state['dispatch'] = '';
+                $this->pause($row, Diagnostics::make('content', [], ['retry' => 'confirm', 'usage_status' => 'unknown']), 'confirm');
+                return;
             }
-            ++$state['image_index'];
+            $state['warnings'][] = __('The temporary image could not be recovered. The page proposal is preserved.', 'cort-ai-studio');
+            $this->finish_image($row, $plan, 0);
         }
         $state['dispatch'] = '';
+    }
+
+    private function store_image(array &$row, array $plan, mixed $encoded, bool $held, array $evidence = []): void
+    {
+        $attachment = $this->images->save($row['preview_id'], $row['request_id'], $plan['ref'], $plan, $encoded);
+        if (is_wp_error($attachment)) {
+            if ($held) { $this->pause($row, $attachment, 'resume', evidence: $evidence); return; }
+            Progress::report($row['state'], $attachment, Diagnostics::operation($row, 'page_builder'), 'skipped', null, ['severity' => 'warning'] + $evidence);
+            $row['state']['warnings'][] = $attachment->get_error_message();
+            $attachment = 0;
+        }
+        $this->finish_image($row, $plan, $attachment);
+    }
+
+    private function finish_image(array &$row, array $plan, int $attachment): void
+    {
+        $state = &$row['state'];
+        if ($attachment) {
+            $this->images->ensure_alt($attachment, $plan['alt']);
+            $this->record_image($row, $plan, $attachment);
+            Progress::mark($state, 'images', 'recovered');
+        } else $state['steps']['images'] = 'needs_review';
+        $this->images->release($row['request_id'], $plan['ref']);
+        $state['dispatch'] = '';
+        unset($state['retry_attempt']);
+        ++$state['image_index'];
+    }
+
+    private function skip_image(array &$row): void
+    {
+        $state = &$row['state'];
+        $plan = $state['plan']['images'][$state['image_index']] ?? null;
+        if (!$plan) return;
+        Progress::mark($state, 'images', 'skipped');
+        $state['warnings'][] = __('The page proposal continued without the affected image.', 'cort-ai-studio');
+        $this->finish_image($row, $plan, 0);
     }
 
     private function record_image(array &$row, array $plan, int $id): void
@@ -336,13 +426,13 @@ final class Service
     {
         $state = &$row['state'];
         $candidate = $this->blueprint->apply($state['source']['elements'] ?? [], $state['plan'], $state['options'], $state['media'], $this->design_context($state), $state['analysis']['layout']);
-        if (is_wp_error($candidate)) { $this->fail($row, $candidate->get_error_message()); return; }
+        if (is_wp_error($candidate)) { $this->fail($row, $candidate); return; }
         $saved = $this->adapter->save($row['preview_id'], $candidate['elements']);
-        if (is_wp_error($saved)) { $this->fail($row, $saved->get_error_message()); return; }
+        if (is_wp_error($saved)) { $this->pause($row, $saved, 'resume', 'elementor'); return; }
         $rendered = $this->adapter->render($row['preview_id']);
-        if (is_wp_error($rendered)) { $this->fail($row, $rendered->get_error_message()); return; }
+        if (is_wp_error($rendered)) { $this->pause($row, $rendered, 'resume', 'preview'); return; }
         $snapshot = $this->adapter->snapshot($row['preview_id']);
-        if (is_wp_error($snapshot)) { $this->fail($row, $snapshot->get_error_message()); return; }
+        if (is_wp_error($snapshot)) { $this->pause($row, $snapshot, 'resume'); return; }
         $state['candidate'] = $candidate['elements'];
         $state['changes'] = $candidate['changes'];
         $state['summary'] = $state['plan']['summary'];
@@ -368,6 +458,8 @@ final class Service
         if (!$row) return Support::error('busy', __('This operation is busy. Try again shortly.', 'cort-ai-studio'), 409);
         // Recheck after claiming: another request may have applied this exact version.
         if ($row['status'] !== 'preview') return $this->commit($row);
+        ignore_user_abort(true);
+        Diagnostics::watch(Diagnostics::operation($row, 'page_builder', 'apply'));
         try {
             $state = &$row['state'];
             if ($state['adapter_version'] !== $this->adapter->availability()['version'] || $state['design_hash'] !== Support::hash($this->adapter->design())) {
@@ -386,15 +478,16 @@ final class Service
             $result = $this->previews->apply($row);
             $state['dispatch'] = '';
             if (is_wp_error($result)) {
-                $state['warnings'][] = $result->get_error_message();
-                $row['status'] = $result->get_error_code() === 'cort_ai_pb_conflict' ? 'conflict' : 'preview';
+                $conflict = $result->get_error_code() === 'cort_ai_pb_conflict';
+                $report = Progress::report($state, $result, Diagnostics::operation($row, 'page_builder', 'apply'), 'needs_review');
+                $state['warnings'][] = $conflict ? __('The document changed. Review the current page before applying a new proposal.', 'cort-ai-studio') : $report['title'] . '. ' . $report['resolution'];
+                $row['status'] = $conflict ? 'conflict' : 'preview';
             } else {
                 $row['page_id'] = $result['page_id']; $state['after_hash'] = $result['after_hash']; $row['status'] = 'applied';
             }
         } catch (Throwable $error) {
-            error_log('Cort AI Page Builder apply ' . $id . ': ' . get_class($error));
             $row = $this->repository->find($id) ?? $row;
-            $row['state']['paused'] = __('Application was interrupted. Resume to verify the saved document before retrying.', 'cort-ai-studio');
+            $this->pause($row, Diagnostics::throwable($error, Diagnostics::operation($row, 'page_builder', 'apply')), 'resume');
         }
         return $this->commit($row);
     }
@@ -408,17 +501,22 @@ final class Service
         $row = $this->repository->claim($id);
         if (!$row) return Support::error('busy', __('This operation is busy.', 'cort-ai-studio'), 409);
         if ($row['status'] !== 'applied') return $this->commit($row);
+        ignore_user_abort(true);
+        Diagnostics::watch(Diagnostics::operation($row, 'page_builder', 'restore'));
         try {
             $row['status'] = 'restoring';
             $this->checkpoint($row, 'restore');
             $result = $this->previews->restore($row);
             $row['state']['dispatch'] = '';
-            if (is_wp_error($result)) { $row['status'] = 'applied'; $row['state']['warnings'][] = $result->get_error_message(); }
+            if (is_wp_error($result)) {
+                $row['status'] = 'applied';
+                $report = Progress::report($row['state'], $result, Diagnostics::operation($row, 'page_builder', 'restore'), 'needs_review');
+                $row['state']['warnings'][] = $report['title'] . '. ' . $report['resolution'];
+            }
             else { $row['status'] = 'restored'; $row['state']['restored_at'] = gmdate('c'); $row['state']['restored_by'] = get_current_user_id(); }
         } catch (Throwable $error) {
-            error_log('Cort AI Page Builder restore ' . $id . ': ' . get_class($error));
             $row = $this->repository->find($id) ?? $row;
-            $row['state']['paused'] = __('Restoration was interrupted. Resume to check the document.', 'cort-ai-studio');
+            $this->pause($row, Diagnostics::throwable($error, Diagnostics::operation($row, 'page_builder', 'restore')), 'resume');
         }
         return $this->commit($row);
     }
@@ -428,7 +526,11 @@ final class Service
         $state = &$row['state'];
         $id = $row['page_id'] ?: $row['preview_id'];
         $snapshot = $this->adapter->snapshot($id);
-        if (is_wp_error($snapshot)) { $row['status'] = 'conflict'; $state['warnings'][] = $snapshot->get_error_message(); }
+        if (is_wp_error($snapshot)) {
+            $row['status'] = 'conflict';
+            $report = Progress::report($state, $snapshot, Diagnostics::operation($row, 'page_builder', $state['dispatch']), 'needs_review');
+            $state['warnings'][] = $report['title'] . '. ' . $report['resolution'];
+        }
         elseif ($state['dispatch'] === 'restore') {
             if ($this->adapter->matches_backup($snapshot, $state['backup'])) $row['status'] = 'restored';
             elseif ($this->adapter->fingerprint($snapshot) === $state['after_hash']) $row['status'] = 'applied';
@@ -438,6 +540,8 @@ final class Service
             $row['status'] = 'applied'; $row['page_id'] = $id; $state['after_hash'] = $this->adapter->fingerprint($snapshot);
         } else $row['status'] = 'conflict';
         $state['dispatch'] = '';
+        Progress::mark($state, 'apply', $row['status'] === 'conflict' ? 'needs_review' : 'recovered');
+        Progress::mark($state, 'restore', $row['status'] === 'conflict' ? 'needs_review' : 'recovered');
         $state['warnings'][] = __('An interrupted save was reconciled against the stored document. Review its status before continuing.', 'cort-ai-studio');
     }
 
@@ -466,13 +570,24 @@ final class Service
         if (!$row) return Support::error('busy', __('Wait for the current request before discarding.', 'cort-ai-studio'), 409);
         if (in_array($row['status'], ['applied', 'restored', 'cancelled', 'applying', 'restoring'], true)) return $this->commit($row);
         if (!empty($row['state']['response_id'])) {
-            $response = $this->api->cancel($row['state']['response_id']);
-            if (is_wp_error($response)) $row['usage']['usage_incomplete'] = 1;
-            else $row['usage'] = Usage::add($row['usage'], Usage::from_response($response, $row['model'], $row['state']['rates'], false));
+            $context = Diagnostics::operation($row, 'page_builder', 'cancel');
+            $response = $this->api->cancel($row['state']['response_id'], $context);
+            if (is_wp_error($response) || in_array($response['status'] ?? '', ['queued', 'in_progress'], true)) {
+                $row['usage']['usage_incomplete'] = 1;
+                $row['state']['warnings'][] = __('Local processing stopped. OpenAI did not confirm cancellation and may still charge for this request.', 'cort-ai-studio');
+                if (is_wp_error($response)) Progress::report($row['state'], $response, $context, 'cancelled', null, ['usage_status' => 'unknown']);
+            } else $this->measure($row, $response);
         }
-        if (!empty($row['state']['dispatch'])) $row['usage']['usage_incomplete'] = 1;
+        if (in_array($row['state']['dispatch'] ?? '', ['submit', 'image_request'], true)) {
+            $row['usage']['usage_incomplete'] = 1;
+            $row['state']['warnings'][] = __('Local processing stopped. An unconfirmed request may still run at OpenAI and incur charges.', 'cort-ai-studio');
+        }
+        foreach ($row['state']['plan']['images'] ?? [] as $image) $this->images->release($row['request_id'], $image['ref']);
+        Progress::mark($row['state'], $row['state']['stage'] ?? '', 'cancelled');
+        unset($row['state']['paused'], $row['state']['failure'], $row['state']['response_id']);
         $row['status'] = 'cancelled'; $row['state']['dispatch'] = '';
-        if ($row['preview_id'] && get_post_meta($row['preview_id'], '_cort_ai_pb_preview', true) && get_post_status($row['preview_id']) === 'draft') wp_trash_post($row['preview_id']);
+        if ($row['preview_id'] && current_user_can('delete_post', $row['preview_id']) &&
+            get_post_meta($row['preview_id'], '_cort_ai_pb_preview', true) && get_post_status($row['preview_id']) === 'draft') wp_trash_post($row['preview_id']);
         return $this->commit($row);
     }
 
@@ -523,6 +638,16 @@ final class Service
             $count = $placeholders['count'];
             $placeholders['message'] = sprintf(_n('%s image placeholder is ready to fill in Elementor.', '%s image placeholders are ready to fill in Elementor.', $count, 'cort-ai-studio'), number_format_i18n($count));
         }
+        $mode = $state['failure']['mode'] ?? '';
+        $stage = $state['stage'] ?? '';
+        $current = $stage === 'poll' ? (($state['response_kind'] ?? '') === 'design' ? 'design_submit' : 'submit') : $stage;
+        $step_status = match (true) {
+            $row['status'] === 'failed' => 'failed', $row['status'] === 'cancelled' => 'cancelled',
+            in_array($row['status'], ['applied', 'restored'], true) => 'completed',
+            !empty($state['paused']), $row['status'] === 'preview' => 'needs_review',
+            $row['lease_until'] > time(), $stage === 'poll', !empty($state['retry_at']) => 'running',
+            default => 'pending',
+        };
         return [
             'id' => $row['id'], 'page_id' => $row['page_id'], 'preview_id' => $row['preview_id'], 'title' => $state['options']['title'] ?? '',
             'operation' => $row['operation'], 'status' => $row['status'], 'stage' => $state['stage'] ?? '', 'created_at' => $row['created_at'],
@@ -532,6 +657,17 @@ final class Service
             'image_placeholders' => $placeholders,
             'document_layout' => $state['options']['document_layout'] ?? 'preserve',
             'pause' => $state['paused'] ?? '', 'summary' => $state['summary'] ?? '', 'changes' => $state['changes'] ?? [],
+            'diagnostics' => array_values($state['diagnostics'] ?? []),
+            'can_retry' => $row['status'] === 'generating' && in_array($mode, ['safe', 'confirm'], true),
+            'can_resume' => in_array($row['status'], ['generating', 'applying', 'restoring'], true) && in_array($mode, ['', 'resume'], true),
+            'can_skip' => $row['status'] === 'generating' && $stage === 'images' && $mode !== '',
+            'confirmation_required' => $mode === 'confirm',
+            'recovery_id' => $state['failure']['id'] ?? '',
+            'retry_available_at' => $state['failure']['retry_at'] ?? null,
+            'progress' => Progress::steps([
+                'design_submit' => 'Plan visual direction', 'submit' => 'Generate page proposal', 'prepare_preview' => 'Create preview draft',
+                'images' => 'Generate and save images', 'save_preview' => 'Validate and save preview', 'ready' => 'Review and approve',
+            ], $current, $step_status, ($state['steps'] ?? []) + (empty($state['visual_pipeline']) || !empty($state['create_plan']) ? ['design_submit' => 'skipped'] : [])),
             'preview_hash' => $state['preview_hash'] ?? '', 'preview_url' => $url,
             'reviewed' => !empty($state['reviewed_hash']) && ($state['reviewed_hash'] === ($state['preview_hash'] ?? '')),
             'backup_id' => $state['backup_id'] ?? '', 'can_restore' => $row['status'] === 'applied' && !empty($state['backup']),
@@ -549,18 +685,66 @@ final class Service
 
     private function commit(array $row): array|WP_Error
     {
+        $updates = $row['state']['history_updates'] ?? [];
+        unset($row['state']['history_updates']);
         if (in_array($row['status'], ['applied', 'restored', 'failed', 'cancelled'], true)) {
             unset($row['state']['source'], $row['state']['analysis'], $row['state']['plan'], $row['state']['profile'], $row['state']['media'], $row['state']['candidate'], $row['state']['preview_content']);
             unset($row['state']['options']['instructions']);
         }
         if (!$this->repository->store($row)) return $this->storage_error();
+        Progress::sync($updates);
         $row['lease_until'] = 0;
         return $this->view($row);
     }
 
-    private function fail(array &$row, string $message): void
+    private function fail(array &$row, string|WP_Error $error, string $message = '', array $evidence = []): void
     {
-        $row['status'] = 'failed'; $row['state']['dispatch'] = ''; $row['state']['warnings'][] = $message;
+        if (is_wp_error($error)) {
+            $report = Progress::report($row['state'], $error, Diagnostics::operation($row, 'page_builder'), 'failed', null, $evidence);
+            $message = $message ?: $report['title'] . '. ' . $report['resolution'];
+        } else $message = $error;
+        $row['status'] = 'failed';
+        $row['state']['dispatch'] = '';
+        unset($row['state']['response_id'], $row['state']['retry_at']);
+        $row['state']['warnings'][] = $message;
+    }
+
+    private function pause(array &$row, WP_Error $error, string $mode, ?string $code = null, array $evidence = []): void
+    {
+        $report = Progress::report($row['state'], $error, Diagnostics::operation($row, 'page_builder'), 'pending', $code, $evidence);
+        $row['state']['failure'] = ['id' => $report['id'], 'mode' => $mode, 'retry_at' => Retry::time($report)];
+        $row['state']['paused'] = $report['title'] . '. ' . $report['resolution'];
+    }
+
+    private function lost_response(array &$row, WP_Error $error): void
+    {
+        $state = &$row['state'];
+        $this->uncertain($row, (float) ($state['quote'] ?? 0));
+        $this->pause($row, $error, 'confirm', null, ['usage_status' => 'unknown', 'retry' => 'confirm', 'response_id' => $state['response_id']]);
+        unset($state['response_id'], $state['retry_attempt'], $state['retry_at']);
+        $state['stage'] = ($state['response_kind'] ?? '') === 'design' ? 'design_submit' : 'submit';
+    }
+
+    private function measure(array &$row, array $response): void
+    {
+        $state = &$row['state'];
+        $usage = Usage::from_response($response, $row['model'], $state['rates'], false);
+        $state['usage_records'] ??= [];
+        if (Usage::record($row['usage'], $state['usage_records'], $usage, OpenAI::response_id($response['id'] ?? null)) && $usage['usage_incomplete']) {
+            $this->uncertain($row, max(0.0, (float) ($state['quote'] ?? 0) - $usage['estimated_usd']));
+        }
+    }
+
+    private function uncertain(array &$row, float $reserve): void
+    {
+        $row['usage']['usage_incomplete'] = 1;
+        $row['state']['reserve'] = ($row['state']['reserve'] ?? 0.0) + $reserve;
+    }
+
+    private function authorize_recovery(array $state, string $action, bool $confirmed, string $id): bool
+    {
+        if ($action === 'skip') return ($state['stage'] ?? '') === 'images' && $id === ($state['failure']['id'] ?? null);
+        return Progress::permits($state, $action, $confirmed, $id);
     }
 
     private function generation_error(array $row, WP_Error $error, bool $submitting = false): string

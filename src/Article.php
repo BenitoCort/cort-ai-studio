@@ -59,7 +59,7 @@ final class Article
         if ($length === 'custom' && ($custom === false || $custom < self::CUSTOM_MIN || $custom > self::CUSTOM_MAX)) {
             return $this->error('length', __('Set a custom target between 300 and 3,000 words.', 'cort-ai-studio'));
         }
-        foreach (['seo', 'internal', 'external', 'featured', 'content_images'] as $flag) {
+        foreach (['seo', 'internal', 'external', 'require_sources', 'featured', 'content_images'] as $flag) {
             if (array_key_exists($flag, $input) && !is_bool($input[$flag])) {
                 return $this->error('options', __('Check the selected generation options.', 'cort-ai-studio'));
             }
@@ -92,6 +92,7 @@ final class Article
             'seo' => $input['seo'] ?? true,
             'internal' => $input['internal'] ?? true,
             'external' => $input['external'] ?? false,
+            'require_sources' => ($input['external'] ?? false) && ($input['require_sources'] ?? false),
             'featured' => $input['featured'] ?? false,
             'image_count' => $count,
             'size' => Text::choice($input['size'] ?? null, Settings::sizes(), $settings['size']),
@@ -160,24 +161,8 @@ PROMPT,
 
     public function decode(array $response, array $options): array|WP_Error
     {
-        $parts = [];
-        foreach (is_array($response['output'] ?? null) ? $response['output'] : [] as $item) {
-            if (($item['type'] ?? '') !== 'message' || ($item['role'] ?? '') !== 'assistant') {
-                continue;
-            }
-            foreach (is_array($item['content'] ?? null) ? $item['content'] : [] as $part) {
-                if (($part['type'] ?? '') === 'refusal') {
-                    return $this->error('refusal', __('OpenAI declined the topic or instructions. Revise the brief and try again.', 'cort-ai-studio'));
-                }
-                if (($part['type'] ?? '') === 'output_text' && is_string($part['text'] ?? null)) {
-                    $parts[] = $part['text'];
-                }
-            }
-        }
-        $body = json_decode(implode('', $parts), true, 32);
-        if (!is_array($body)) {
-            return $this->error('response', __('OpenAI did not return a usable structured article.', 'cort-ai-studio'));
-        }
+        $body = OpenAI::structured($response);
+        if (is_wp_error($body)) return $body;
 
         $article = [
             'title' => Text::plain($body['title'] ?? '', 180),

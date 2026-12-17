@@ -260,14 +260,26 @@ final class ElementorAdapter implements Adapter
         if (!$this->availability()['supported']) return self::error('version', $this->availability()['message']);
         $guid = home_url('/?cort_ai_pb_preview=' . $row['request_id']);
         $existing = (int) $wpdb->get_var($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE guid = %s AND post_type = 'page' LIMIT 1", $guid));
-        if ($existing) return current_user_can('edit_post', $existing) && get_post_meta($existing, '_cort_ai_pb_preview', true) ? $existing : self::error('preview', __('The saved preview is unavailable.', 'cort-ai-studio'));
+        if ($wpdb->last_error !== '') return self::error('storage', __('The database could not check the existing preview.', 'cort-ai-studio'), 503);
         $settings = $row['state']['options'];
-        $document = \Elementor\Plugin::$instance->documents->create('wp-page', wp_slash([
-            'post_type' => 'page', 'post_status' => 'draft', 'post_author' => $row['user_id'],
-            'post_title' => $settings['title'] ?: __('AI Page Builder preview', 'cort-ai-studio'), 'guid' => $guid,
-        ]), ['_cort_ai_pb_preview' => $row['id']]);
-        if (is_wp_error($document) || !$document) return self::error('preview', __('Could not create the preview draft.', 'cort-ai-studio'));
-        $id = (int) $document->get_post()->ID;
+        if ($existing) {
+            $marker = (int) get_post_meta($existing, '_cort_ai_pb_preview', true);
+            if (!current_user_can('edit_post', $existing) || get_post_status($existing) !== 'draft' || ($marker && $marker !== $row['id']) ||
+                (int) get_post_field('post_author', $existing) !== $row['user_id']) {
+                return self::error('preview', __('The saved preview is unavailable.', 'cort-ai-studio'));
+            }
+            $id = $existing;
+        } else {
+            $document = \Elementor\Plugin::$instance->documents->create('wp-page', wp_slash([
+                'post_type' => 'page', 'post_status' => 'draft', 'post_author' => $row['user_id'],
+                'post_title' => $settings['title'] ?: __('AI Page Builder preview', 'cort-ai-studio'), 'guid' => $guid,
+            ]), ['_cort_ai_pb_preview' => $row['id']]);
+            if (is_wp_error($document) || !$document) return self::error('preview', __('Could not create the preview draft.', 'cort-ai-studio'));
+            $id = (int) $document->get_post()->ID;
+        }
+        if ((int) get_post_meta($id, '_cort_ai_pb_preview', true) !== $row['id'] && !add_post_meta($id, '_cort_ai_pb_preview', $row['id'], true)) {
+            return self::error('preview', __('The preview marker could not be saved.', 'cort-ai-studio'));
+        }
         foreach ($row['state']['source']['meta'] ?? [] as $key => $values) {
             if (in_array($key, ['_elementor_data', self::LAST_EDITOR_META], true) || in_array($key, self::CACHE_KEYS, true)) continue;
             delete_post_meta($id, $key);

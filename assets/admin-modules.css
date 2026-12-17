@@ -430,6 +430,82 @@
     background: var(--cort-surface);
 }
 
+.cort-ai-module .cort-ai-diagnostic-stack,
+.cort-ai-module .cort-ai-recovery,
+.cort-ai-module .cort-ai-history {
+    display: grid;
+    gap: var(--cort-space-3);
+}
+
+.cort-ai-module .cort-ai-diagnostic {
+    margin: 0;
+    padding: var(--cort-space-3) var(--cort-space-4);
+    overflow-wrap: anywhere;
+}
+
+.cort-ai-module .cort-ai-diagnostic[data-tone="critical"] {
+    border-color: #b32d2e;
+    border-inline-start: 4px solid #b32d2e;
+    background: #fff5f4;
+    color: #691c1e;
+}
+
+.cort-ai-module .cort-ai-diagnostic-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--cort-space-2);
+}
+
+.cort-ai-module .cort-ai-diagnostic :is(p, a) {
+    margin-block: var(--cort-space-2);
+}
+
+.cort-ai-module .cort-ai-diagnostic-state {
+    font-size: .875em;
+    font-weight: 550;
+}
+
+.cort-ai-module .cort-ai-diagnostic-details {
+    margin-block-start: var(--cort-space-3);
+}
+
+.cort-ai-module .cort-ai-diagnostic-details summary {
+    cursor: pointer;
+    font-weight: 650;
+}
+
+.cort-ai-module .cort-ai-diagnostic-fields {
+    display: grid;
+    grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+    gap: var(--cort-space-2) var(--cort-space-3);
+    margin-block: var(--cort-space-3);
+    overflow-wrap: anywhere;
+}
+
+.cort-ai-module .cort-ai-diagnostic-fields dt { font-weight: 650; }
+.cort-ai-module .cort-ai-diagnostic-fields dd { margin: 0; }
+.cort-ai-module .cort-ai-copy-status { margin-inline-start: var(--cort-space-2); }
+.cort-ai-module .cort-ai-diagnostic-copy { display: block; width: 100%; min-height: 8em; margin-block-start: var(--cort-space-2); }
+
+.cort-ai-module .cort-ai-operation-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: var(--cort-space-2);
+    margin: 0;
+    list-style: none;
+}
+
+.cort-ai-module .cort-ai-operation-steps li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cort-space-2);
+    padding: var(--cort-space-2);
+    margin: 0;
+    background: var(--cort-surface-soft);
+    border-radius: var(--cort-radius-small);
+}
+
 @container cort-ai-module (max-width: 825px) {
     .cort-ai-module .cort-ai-writer-grid,
     .cort-ai-module .cort-ai-settings-grid {

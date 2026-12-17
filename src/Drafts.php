@@ -55,6 +55,7 @@ final class Drafts
         $found = (int) $wpdb->get_var($wpdb->prepare(
             "SELECT ID FROM {$wpdb->posts} WHERE guid = %s AND post_type = 'post' ORDER BY ID LIMIT 1", $guid
         ));
+        if ($wpdb->last_error !== '') return Diagnostics::make('database', [], ['retry' => 'safe'], 'cort_ai_save');
         if ($found) {
             return current_user_can('edit_post', $found) ? $found : $this->save_error();
         }
@@ -76,14 +77,18 @@ final class Drafts
             'meta_input' => $meta,
         ]), true);
 
-        return is_wp_error($post_id) || !$post_id ? $this->save_error() : (int) $post_id;
+        if (is_wp_error($post_id)) {
+            return Diagnostics::make('post', [], ['wordpress_code' => Diagnostics::wordpress_identifier($post_id->get_error_code()), 'retry' => 'safe'], 'cort_ai_save');
+        }
+        return !$post_id ? $this->save_error() : (int) $post_id;
     }
 
-    public function classify(int $id, array $article, array $options, string $request_id): array
+    public function classify(int $id, array $article, array $options, string $request_id, ?WP_Error &$issue = null): array
     {
         $warnings = [];
         $post = get_post($id);
         if (!$post || $post->post_status !== 'draft' || !current_user_can('edit_post', $id)) {
+            $issue = Diagnostics::make('permission');
             return [__('The draft changed before its categories, tags, and SEO could be applied. Review them in the editor.', 'cort-ai-studio')];
         }
         add_post_meta($id, self::ORIGIN, $request_id, true);
@@ -136,6 +141,10 @@ final class Drafts
                 }
             }
             foreach ($metadata as $key => $value) {
+                if (!metadata_exists('post', $id, $key)) {
+                    $issue = Diagnostics::make('metadata', [], ['retry' => 'safe']);
+                    break;
+                }
                 if (get_post_meta($id, $key, true) !== $value) {
                     $warnings[] = __('Review the stored SEO metadata in the editor. It differs from the generated values.', 'cort-ai-studio');
                     break;
@@ -334,6 +343,6 @@ final class Drafts
 
     private function save_error(): WP_Error
     {
-        return new WP_Error('cort_ai_save', __('WordPress could not save the draft. The generated article is retained. Retry saving after checking post permissions and database health.', 'cort-ai-studio'));
+        return Diagnostics::make('post', [], ['retry' => 'safe'], 'cort_ai_save');
     }
 }

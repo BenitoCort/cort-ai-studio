@@ -2,7 +2,7 @@
 namespace CortAIStudio\PageBuilder;
 
 use CortAIStudio\Rest as PluginRest;
-use Throwable;
+use CortAIStudio\Diagnostics;
 use WP_Error;
 use WP_REST_Request;
 
@@ -20,7 +20,7 @@ final class Rest
             '/pages/(?P<id>\d+)' => ['GET', fn(WP_REST_Request $r) => $this->adapter->inspect((int) $r['id'])],
             '/operations' => ['POST', fn(WP_REST_Request $r) => $this->service->start($this->body($r))],
             '/operations/(?P<id>\d+)' => ['GET', fn(WP_REST_Request $r) => $this->service->get((int) $r['id'])],
-            '/operations/(?P<id>\d+)/advance' => ['POST', fn(WP_REST_Request $r) => $this->service->advance((int) $r['id'])],
+            '/operations/(?P<id>\d+)/advance' => ['POST', fn(WP_REST_Request $r) => $this->service->advance((int) $r['id'], ...PluginRest::recovery($r))],
             '/operations/(?P<id>\d+)/approve' => ['POST', fn(WP_REST_Request $r) => $this->service->approve((int) $r['id'], $this->body($r))],
             '/operations/(?P<id>\d+)/restore' => ['POST', fn(WP_REST_Request $r) => $this->service->restore((int) $r['id'], $this->body($r))],
             '/operations/(?P<id>\d+)/discard' => ['POST', fn(WP_REST_Request $r) => $this->service->discard((int) $r['id'])],
@@ -29,14 +29,7 @@ final class Rest
             register_rest_route(PluginRest::ROUTE, '/page-builder' . $path, [
                 'methods' => $method,
                 'permission_callback' => [$this, 'permission'],
-                'callback' => static function (WP_REST_Request $request) use ($path, $callback) {
-                    try {
-                        return $callback($request);
-                    } catch (Throwable $error) {
-                        error_log(sprintf('Cort AI Page Builder REST %s: %s at %s:%d', $path, get_class($error), basename($error->getFile()), $error->getLine()));
-                        return Support::error('server', __('WordPress interrupted this Page Builder request. Check the server log and try again.', 'cort-ai-studio'), 500);
-                    }
-                },
+                'callback' => static fn(WP_REST_Request $request) => Diagnostics::run($callback, $request),
             ]);
         }
     }
@@ -46,7 +39,8 @@ final class Rest
         if (!Module::can_edit()) return Support::error('permission', __('You do not have permission to use AI Page Builder.', 'cort-ai-studio'), 403);
         if (!wp_verify_nonce($request->get_header('X-WP-Nonce'), 'wp_rest')) return Support::error('nonce', __('Your session expired. Reload this page.', 'cort-ai-studio'), 403);
         $body = (string) $request->get_body();
-        if (strlen($body) > 44000 || ($request->get_method() === 'POST' && $body !== '' && !is_array($request->get_json_params()))) return Support::error('input', __('Send a valid page form within the allowed size.', 'cort-ai-studio'));
+        if (strlen($body) > 44000) return new WP_Error('cort_ai_request_size', __('Reduce the page form size and try again.', 'cort-ai-studio'), ['status' => 413]);
+        if ($request->get_method() === 'POST' && $body !== '' && !is_array($request->get_json_params())) return Support::error('input', __('Send a valid page form.', 'cort-ai-studio'));
         return $this->repository->ready() ? true : Support::error('schema', __('The Page Builder operation table is unavailable.', 'cort-ai-studio'), 503);
     }
 

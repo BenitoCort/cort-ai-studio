@@ -160,6 +160,8 @@ test('Bicycle workshop uses a distinct Bold composition and keeps editing after 
         'instructions' => 'Create a services page for Brújula bicycle workshop. Our mechanics tune commuter bikes and teach riders how to check brakes and shifting. Use the workbench photo and generate one close-up of a brake lever inspection. Add the steps of a visit and a CTA to the native services section.',
         'visual_style' => 'auto', 'reuse_media' => false, 'motion' => 'none', 'image_count' => 1, 'media_ids' => [$photoId],
     ]))));
+    check($row['can_skip'], 'The proposal did not keep its plan after the image failure.');
+    $row = finish($service, $repo, usable($service->advance($row['id'], 'skip', false, $row['recovery_id'])));
     check($row['status'] === 'preview', wp_json_encode($row['warnings']));
     check(($row['design_summary']['visual_style'] ?? '') === 'bold', 'Auto did not adopt the selected Bold proposal.');
     check($row['design_quality']['patterns'] === ['hero_split', 'image_feature', 'process_alternating', 'cta_band'], 'Workshop layout did not preserve the distinct design.');

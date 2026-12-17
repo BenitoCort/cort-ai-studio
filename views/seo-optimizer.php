@@ -46,7 +46,7 @@ $fields = [
         </div>
     </section>
     <p class="cort-ai-notice" id="cort-seo-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
-    <p class="cort-ai-notice cort-ai-notice--error" id="cort-seo-error" role="alert" hidden></p>
+    <div class="cort-ai-diagnostic-stack" id="cort-seo-error" role="alert" hidden></div>
 
     <div class="cort-seo-stack" id="cort-seo-results" hidden>
         <section class="cort-ai-card cort-seo-stack" aria-labelledby="cort-seo-document">
@@ -71,7 +71,14 @@ $fields = [
             <ul class="cort-seo-warnings" id="cort-seo-notices" hidden></ul>
             <dl class="cort-ai-result-details cort-ai-result-stats" id="cort-seo-usage" hidden></dl>
             <p class="cort-ai-notice" data-tone="warning" id="cort-seo-usage-note" hidden></p>
-            <button class="button cort-seo-fit" type="button" id="cort-seo-resume" hidden><?php esc_html_e('Resume Generation', 'cort-ai-studio'); ?></button>
+            <ol id="cort-seo-steps" class="cort-ai-operation-steps" aria-label="SEO generation stages" hidden></ol>
+            <div id="cort-seo-diagnostics" class="cort-ai-diagnostic-stack" aria-live="polite" hidden></div>
+            <div id="cort-seo-recovery" class="cort-ai-recovery" hidden></div>
+            <div id="cort-seo-confirm-retry" class="cort-ai-recovery" hidden></div>
+            <div class="cort-ai-actions">
+                <button class="button cort-seo-fit" type="button" id="cort-seo-resume" hidden><?php esc_html_e('Resume Operation', 'cort-ai-studio'); ?></button>
+                <button class="button cort-seo-fit" type="button" id="cort-seo-cancel" hidden><?php esc_html_e('Cancel Operation', 'cort-ai-studio'); ?></button>
+            </div>
         </section>
 
         <section class="cort-ai-card cort-seo-stack" aria-labelledby="cort-seo-metadata-heading">

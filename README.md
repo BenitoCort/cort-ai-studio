@@ -1,4 +1,4 @@
-# Cort AI Studio 1.3.7
+# Cort AI Studio 1.3.8
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
@@ -12,7 +12,7 @@ AI SEO Optimizer analiza páginas y entradas de WordPress y propone un título S
 
 1. En **Plugins → Añadir nuevo → Subir plugin**, carga el ZIP de **Cort AI Studio** y activa el plugin.
 2. Abre **Cort AI Studio → Settings**. Introduce una clave de proyecto de OpenAI API y guarda los ajustes.
-3. Presiona **Test Connection**. La prueba verifica la autenticación y el acceso al modelo de texto predeterminado. El acceso a búsqueda e imágenes se comprueba cuando se usan esas funciones.
+3. Presiona **Test Connection**. La prueba comprueba el acceso al modelo guardado, el catálogo visible para la clave, la respuesta de WordPress REST y los datos de PHP. Usa consultas de metadatos que no consumen tokens.
 4. Completa **Website Content Profile** con los servicios, el público, las ubicaciones, la voz y la llamada a la acción del negocio. Usa información confirmada, apta para enviar a OpenAI durante la generación.
 5. Abre **AI Blog Writer**, introduce el tema y elige el modelo, la extensión y las opciones. Presiona **Generate Article**.
 6. Abre el resultado con **Edit Post** o **Preview Post**. Revisa el texto, las citas, las imágenes y los metadatos. Publica desde el editor de WordPress cuando esté listo.
@@ -45,7 +45,9 @@ Si se proporciona una frase clave, el resultado muestra su densidad en el cuerpo
 
 ## Recuperar una generación y controlar el costo
 
-La generación avanza por solicitudes independientes mientras **AI Blog Writer** está abierto. Si sales, puedes reabrirlo y elegir **Resume generation**. El sitio admite una generación activa a la vez. El autor de la solicitud y los administradores pueden retomarla. El borrador se guarda antes de pedir las imágenes. Si alguna falla, el resultado muestra el aviso y conserva los pasos completados. Una imagen generada que no se pueda insertar automáticamente sigue disponible en la Biblioteca de medios.
+La generación avanza por solicitudes independientes mientras **AI Blog Writer** está abierto. Si sales, puedes reabrirlo y elegir **Resume Operation**. El sitio admite una generación activa a la vez. El autor de la solicitud y los administradores pueden retomarla. El borrador se guarda antes de pedir las imágenes. Si falla la inserción de una imagen ya guardada, puedes encontrarla en la Biblioteca de medios. Cuando la subida es recuperable, puedes reintentar el guardado de la imagen sin generar otra.
+
+El panel muestra las etapas persistidas y las acciones disponibles. Si una solicitud de generación quedó sin confirmar, revisa el consumo antes de autorizar **Retry Failed Step**. Activa **Require verified sources before writing** si el artículo debe detenerse cuando la investigación web no entrega citas utilizables. Los administradores pueden consultar y copiar informes desde **Settings → Error History**. [Diagnóstico y recuperación](docs/reliability.md).
 
 El límite inicial es **0.75 USD por artículo**. Puedes ajustarlo en **Settings → Images and spending**. El valor 0 desactiva el control. El plugin comprueba la estimación antes de iniciar solicitudes facturables. Puedes actualizar las tarifas en **Cost estimate rates**. Los tokens medidos y las tarifas configuradas calculan el importe mostrado. La búsqueda, las imágenes y las solicitudes con uso incompleto pueden hacer variar la facturación real.
 
@@ -58,6 +60,7 @@ Las etapas de texto y búsqueda solicitan el modo de ejecución en segundo plano
 | `cort-ai-studio.php`, `src/Plugin.php` | Arranque, activación, carga de clases y registro de módulos. |
 | `src/Admin.php`, `src/Settings.php`, `src/Rest.php` | Panel, preferencias del sitio, permisos y rutas REST autenticadas con nonce. |
 | `src/OpenAI.php`, `src/Sources.php`, `src/Article.php` | Transporte HTTP, selección de fuentes, esquema JSON y render de bloques. |
+| `src/Diagnostics.php`, `src/ErrorHistory.php`, `src/Progress.php`, `src/Retry.php` | Clasificación, historial, estados de recuperación y política de reintentos. |
 | `src/Writer.php`, `src/Jobs.php`, `src/Usage.php` | Flujo por etapas, recuperación, persistencia y cálculo de consumo. |
 | `src/Drafts.php`, `src/Images.php` | Entradas, metadatos SEO, taxonomías y archivos de medios de WordPress. |
 | `src/SeoOptimizer/` | Análisis semántico, generación en segundo plano, caché, integración SEO y guardado verificado de metadatos aprobados. |

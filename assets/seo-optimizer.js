@@ -6,6 +6,7 @@
     if (!root || !config) return;
 
     const s = config.strings;
+    const diagnostics = window.CortAIStudioDiagnostics;
     const imageTones = {analyzing: 'info', generated: 'success', saved: 'success', review: 'warning', failed: 'danger'};
     const el = (name) => document.getElementById('cort-seo-' + name);
     const seoFields = Object.keys(config.limits);
@@ -18,6 +19,9 @@
     let listSearch = '';
     let pageHasMore = false;
     const modelPreference = config.root + ':' + config.imageModelKey;
+    const documentPreference = config.root + ':document';
+    let confirmation = null;
+    let nonce = config.nonce;
 
     const node = (tag, text) => {
         const item = document.createElement(tag);
@@ -60,11 +64,18 @@
             method: payload === undefined ? 'GET' : 'POST',
             credentials: 'same-origin',
             signal: AbortSignal.timeout(32000),
-            headers: {'X-WP-Nonce': config.nonce, 'Content-Type': 'application/json'},
+            headers: {'X-WP-Nonce': nonce, 'Content-Type': 'application/json'},
             body: payload === undefined ? undefined : JSON.stringify(payload),
         });
+        nonce = response.headers.get('X-WP-Nonce') || nonce;
         const body = await response.json().catch(() => null);
-        if (!response.ok || !body) throw new Error(body?.message || s.network);
+        if (!response.ok || !body) {
+            const error = new Error(body?.message || s.network);
+            error.diagnostic = body?.data?.diagnostic;
+            error.httpStatus = response.status;
+            error.code = body?.code;
+            throw error;
+        }
         return body;
     }
 
@@ -87,14 +98,14 @@
 
     async function run(message, action) {
         if (busy) return;
-        show('error', '');
+        diagnostics.error(el('error'));
         show('status', message);
         lock(true);
         try {
             await action();
         } catch (error) {
             show('status', '');
-            show('error', error.name === 'TimeoutError' || error.name === 'TypeError' ? s.network : error.message || s.network);
+            diagnostics.error(el('error'), error.name === 'TimeoutError' || error.name === 'TypeError' ? s.network : error);
         } finally {
             lock(false);
         }
@@ -149,7 +160,7 @@
     function usage(total, estimate) {
         const IntlNumber = new Intl.NumberFormat();
         const counted = [IntlNumber.format(total.input_tokens), IntlNumber.format(total.output_tokens)].join(' + ');
-        const amounts = [[s.tokens, counted], [s.cost, money(total.estimated_usd)]];
+        const amounts = [[total.usage_incomplete ? 'Recorded tokens' : s.tokens, counted], [total.usage_incomplete ? 'Estimated subtotal' : s.cost, money(total.estimated_usd)]];
         if (estimate !== undefined) amounts.push([s.estimate, money(estimate)]);
         const list = el('usage');
         list.replaceChildren(...amounts.map(([label, amount]) => {
@@ -161,7 +172,7 @@
             return card;
         }));
         list.hidden = false;
-        show('usage-note', total.usage_incomplete ? s.partial : '');
+        show('usage-note', total.usage_incomplete ? 'Unknown usage may add charges beyond the recorded subtotal.' : '');
     }
 
     function filteredImages() {
@@ -260,8 +271,13 @@
         el('retry-images').hidden = !failed.length;
         el('retry-images').disabled = busy || active || !failed.length;
         show('selection', s.selected + ' · ' + selected.length);
-        el('resume').hidden = !active;
+        el('resume').hidden = !job?.can_resume;
         el('resume').disabled = busy;
+        el('cancel').hidden = !job?.can_cancel;
+        el('cancel').disabled = busy;
+        diagnostics.actions(el('recovery'), job, busy, recover);
+        diagnostics.actions(el('confirm-retry'), confirmation && {can_retry: true, confirmation_required: true, recovery_id: 'new-request'}, busy,
+            (_, confirmed) => submitSuggestions(confirmation, confirmed));
         el('shared').hidden = !current.shared;
         el('confirm-shared').disabled = busy;
         el('approved').disabled = busy || !seoCount && !current.images.length;
@@ -542,11 +558,18 @@
         updateActions();
     }
 
-    async function analyze() {
+    async function analyze(post = el('post').value) {
         await run(s.analyzing, async () => {
-            const data = await api('posts/' + el('post').value, {model: el('model').value, image_model: el('image-model').value});
+            const data = await api('posts/' + post, {model: el('model').value, image_model: el('image-model').value});
             analysis = data.analysis;
             job = data.job;
+            confirmation = null;
+            const select = el('post');
+            if (!Array.from(select.options).some((option) => option.value === String(analysis.id))) select.add(new Option(analysis.title, analysis.id));
+            select.value = String(analysis.id);
+            try { sessionStorage.setItem(documentPreference, select.value); } catch {}
+            diagnostics.progress(el('steps'), job?.progress);
+            diagnostics.render(el('diagnostics'), data.diagnostics);
             drafts.clear();
             seoFields.forEach((field) => {
                 el(field).value = '';
@@ -561,7 +584,7 @@
             showSuggestions(data.suggestions);
             if (job?.image_results) imageProgress(job);
             usage(data.usage, job?.estimate);
-            show('status', job ? s.pending : s.analyzed);
+            show('status', job ? job.paused || s.pending : s.analyzed);
         });
     }
 
@@ -570,8 +593,10 @@
         while (true) {
             const next = data.job;
             usage(data.usage, next.estimate);
-            const finished = ['complete', 'failed'].includes(next.phase);
+            const finished = ['complete', 'failed', 'cancelled'].includes(next.phase);
             job = finished ? null : next;
+            diagnostics.progress(el('steps'), next.progress);
+            diagnostics.render(el('diagnostics'), next.diagnostics);
             if (next.image_results) imageProgress(next);
             if (next.phase === 'complete') {
                 if (next.image_results && next.revision !== analysis.revision) {
@@ -581,9 +606,12 @@
                 show('status', next.image_results ? '' : (next.cached ? s.cached : s.ready));
                 return;
             }
-            if (next.phase === 'failed') throw new Error(next.error || s.network);
+            if (next.phase === 'failed' || next.phase === 'cancelled' || next.phase === 'paused') {
+                show('status', next.phase === 'cancelled' ? next.error || 'Operation cancelled.' : (next.diagnostics?.length ? '' : next.error || next.paused));
+                return;
+            }
             if (Date.now() >= deadline) break;
-            await new Promise((resolve) => window.setTimeout(resolve, next.phase === 'pending' ? 50 : 2200));
+            await new Promise((resolve) => window.setTimeout(resolve, next.retry_ms || 2200));
             data = await api(`posts/${analysis.id}/advance`, {}, {job: next.id});
         }
         show('status', s.pending);
@@ -591,19 +619,32 @@
 
     async function generateSuggestions(kind, images = []) {
         if (!analysis || job) return;
+        const body = {kind, revision: analysis.revision, model: el(kind === 'seo' ? 'model' : 'image-model').value};
+        if (kind !== 'seo') {
+            body.images = images.map(({id, version}) => ({id, version}));
+            resetApproval();
+        }
+        await submitSuggestions(body);
+    }
+
+    async function submitSuggestions(body, confirmed = false) {
+        if (!analysis || job || !body) return;
         await run(s.generating, async () => {
-            const body = {kind, revision: analysis.revision, model: el(kind === 'seo' ? 'model' : 'image-model').value};
-            if (kind !== 'seo') {
-                body.images = images.map(({id, version}) => ({id, version}));
-                resetApproval();
+            try {
+                const data = await api(`posts/${analysis.id}/generate`, {}, {...body, confirm_uncertain: confirmed});
+                confirmation = null;
+                await follow(data);
+            } catch (error) {
+                if (error.code === 'cort_ai_seo_confirm_retry') confirmation = body;
+                throw error;
             }
-            await follow(await api(`posts/${analysis.id}/generate`, {}, body));
         });
     }
 
-    async function resume() {
+    async function recover(action, confirmed = false) {
         if (!analysis || !job) return;
-        await run(s.generating, async () => follow(await api(`posts/${analysis.id}/advance`, {}, {job: job.id})));
+        const body = {job: job.id, action: action === 'resume' && !job.paused ? '' : action, confirmed, diagnostic_id: job.recovery_id};
+        await run(action === 'cancel' ? 'Cancelling operation…' : s.generating, async () => follow(await api(`posts/${analysis.id}/advance`, {}, body)));
     }
 
     async function save() {
@@ -640,6 +681,7 @@
         if (analysis && String(analysis.id) !== el('post').value) {
             analysis = null;
             job = null;
+            confirmation = null;
             renderAnalysis();
         }
         updateActions();
@@ -664,16 +706,22 @@
     el('deselect-all').addEventListener('click', () => changeSelection(false));
     el('approved').addEventListener('change', updateActions);
     el('confirm-shared').addEventListener('change', updateActions);
-    el('analyze').addEventListener('click', analyze);
+    el('analyze').addEventListener('click', () => analyze());
     el('generate').addEventListener('click', () => generateSuggestions('seo'));
     el('generate-images').addEventListener('click', () => generateSuggestions('alt', checkedImages()));
     el('retry-images').addEventListener('click', () => generateSuggestions('alt', failedImages()));
-    el('resume').addEventListener('click', resume);
+    el('resume').addEventListener('click', () => recover('resume'));
+    el('cancel').addEventListener('click', () => recover('cancel'));
     el('save').addEventListener('click', save);
 
     try {
         const preferred = window.localStorage.getItem(modelPreference);
         if (Array.from(el('image-model').options).some((option) => option.value === preferred)) el('image-model').value = preferred;
     } catch {}
-    void browse(1, '');
+    void browse(1, '').then(() => {
+        try {
+            const saved = sessionStorage.getItem(documentPreference);
+            if (/^[1-9]\d*$/.test(saved || '')) return analyze(saved);
+        } catch {}
+    });
 })();

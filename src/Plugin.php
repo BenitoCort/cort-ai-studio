@@ -15,6 +15,7 @@ final class Plugin
 
         $rest = new Rest($writer, $settings, $api, $jobs);
         add_action('rest_api_init', [$rest, 'register']);
+        add_filter('rest_post_dispatch', [Diagnostics::class, 'rest'], 10, 3);
 
         // Page Builder owns its routes, persistence and adapter; the article pipeline is unchanged.
         (new PageBuilder\Module($settings, $api))->register();

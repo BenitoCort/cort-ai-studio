@@ -59,7 +59,7 @@ final class Module
         $script = 'assets/seo-optimizer.js';
         wp_enqueue_style('cort-ai-seo', plugins_url($style, CORT_AI_STUDIO_FILE), ['cort-ai-studio-modules'],
             CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $style));
-        wp_enqueue_script('cort-ai-seo', plugins_url($script, CORT_AI_STUDIO_FILE), [],
+        wp_enqueue_script('cort-ai-seo', plugins_url($script, CORT_AI_STUDIO_FILE), ['cort-ai-diagnostics'],
             CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $script), true);
         $config = [
             'root' => rest_url(self::ROUTE . '/'), 'nonce' => wp_create_nonce('wp_rest'), 'limits' => Fields::LIMITS,
@@ -128,7 +128,6 @@ final class Module
                 'tokens' => __('Input and output tokens', 'cort-ai-studio'),
                 'cost' => __('Estimated cost (USD)', 'cort-ai-studio'),
                 'estimate' => __('Request estimate (USD)', 'cort-ai-studio'),
-                'partial' => __('Some usage could not be measured.', 'cort-ai-studio'),
                 'rank_math' => 'Rank Math', 'yoast' => 'Yoast SEO', 'localProvider' => __('Cort AI Studio metadata', 'cort-ai-studio'),
                 'classic' => __('Classic content', 'cort-ai-studio'), 'gutenberg' => 'Gutenberg', 'elementor' => 'Elementor',
             ],
@@ -145,16 +144,19 @@ final class Module
         ]);
         register_rest_route(self::ROUTE, $base, [
             'methods' => 'GET', 'permission_callback' => [$this, 'permission'],
-            'callback' => fn(WP_REST_Request $r) => $this->service->analyze((int) $r->get_url_params()['id'], $r['model'], $r['image_model']),
+            'callback' => fn(WP_REST_Request $r) => \CortAIStudio\Diagnostics::run(
+                fn(WP_REST_Request $request) => $this->service->analyze((int) $request->get_url_params()['id'], $request['model'], $request['image_model']), $r),
         ]);
         foreach (['generate' => 'start', 'advance' => 'advance', 'save' => 'save'] as $route => $method) {
             register_rest_route(self::ROUTE, $base . '/' . $route, [
                 'methods' => 'POST', 'permission_callback' => [$this, 'permission'],
-                'callback' => function (WP_REST_Request $r) use ($method) {
-                    $body = $r->get_json_params();
-                    if (!is_array($body)) return Fields::error('json', __('Send the request as a JSON object.', 'cort-ai-studio'));
-                    return $this->service->$method((int) $r->get_url_params()['id'], $method === 'advance' ? ($body['job'] ?? null) : $body);
-                },
+                'callback' => fn(WP_REST_Request $r) => \CortAIStudio\Diagnostics::run(function (WP_REST_Request $request) use ($method) {
+                    if (strlen($request->get_body()) > 100000) return new WP_Error('cort_ai_request_size', __('Reduce the SEO request size and try again.', 'cort-ai-studio'), ['status' => 413]);
+                    $body = $request->get_json_params();
+                    if (!is_array($body)) return Fields::error('input', __('Send the request as a JSON object.', 'cort-ai-studio'));
+                    $id = (int) $request->get_url_params()['id'];
+                    return $method === 'advance' ? $this->service->advance($id, $body['job'] ?? null, $body) : $this->service->$method($id, $body);
+                }, $r),
             ]);
         }
     }

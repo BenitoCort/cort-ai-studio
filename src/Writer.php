@@ -85,7 +85,7 @@ final class Writer
         return ['job' => $job ? $this->view($job) : null];
     }
 
-    public function advance(int $id): array|WP_Error
+    public function advance(int $id, string $action = '', bool $confirmed = false, string $error_id = ''): array|WP_Error
     {
         $job = $this->allowed($id);
         if (is_wp_error($job)) {
@@ -102,12 +102,18 @@ final class Writer
         if (($job['state']['retry_at'] ?? 0) > time()) {
             return $this->commit($job);
         }
+        $state = &$job['state'];
+        if (!$this->authorize_recovery($job, $action, $confirmed, $error_id)) return $this->commit($job);
         $lease = $job['lease_token'];
         ignore_user_abort(true);
+        Diagnostics::watch(Diagnostics::operation($job, 'writer'));
 
         try {
-            unset($job['state']['paused'], $job['state']['retry_at']);
-            if (!empty($job['state']['dispatch'])) {
+            unset($state['paused'], $state['retry_at'], $state['failure']);
+            $previous = $state['phase'];
+            if ($action === 'skip') {
+                $this->skip_step($job);
+            } elseif (!empty($job['state']['dispatch'])) {
                 $this->recover($job);
             } else {
                 switch ($job['state']['phase']) {
@@ -129,6 +135,9 @@ final class Writer
                     case 'save':
                         $this->save($job);
                         break;
+                    case 'metadata':
+                        $this->metadata($job);
+                        break;
                     case 'image':
                         $this->image($job);
                         break;
@@ -139,13 +148,20 @@ final class Writer
                         $this->fail($job, __('The saved generation stage could not be read. Start a new article.', 'cort-ai-studio'));
                 }
             }
-        } catch (Throwable) {
+            if ($previous !== ($state['phase'] ?? '') && $job['status'] === 'running' && empty($state['paused'])) {
+                unset($state['retry_attempt']);
+                Progress::mark($state, $previous, 'recovered');
+            }
+        } catch (Throwable $error) {
             $durable = $this->jobs->find($id);
             if (!$durable || $durable['lease_token'] !== $lease) {
                 return $this->storage_error();
             }
             $job = $durable;
-            $job['state']['paused'] = __('WordPress interrupted this stage. Resume to recover the saved progress.', 'cort-ai-studio');
+            $context = Diagnostics::operation($job, 'writer');
+            $report = $error instanceof RuntimeException && $error->getMessage() === 'Could not checkpoint the generation.'
+                ? Diagnostics::make('database', $context) : Diagnostics::throwable($error, $context);
+            $this->pause_step($job, $report, 'resume');
         }
 
         return $this->commit($job);
@@ -175,10 +191,12 @@ final class Writer
             $this->recover($job);
         }
         if (!empty($job['state']['response_id'])) {
-            $response = $this->api->cancel($job['state']['response_id']);
-            if (is_wp_error($response)) {
+            $response = $this->api->cancel($job['state']['response_id'], Diagnostics::operation($job, 'writer'));
+            if (is_wp_error($response) || !in_array($response['status'] ?? '', ['completed', 'incomplete', 'failed', 'cancelled'], true)) {
                 $this->uncertain($job, (float) ($job['state']['response_quote'] ?? 0));
-                $this->warn($job, __('OpenAI did not confirm cancellation. Some API charges may be missing from this record.', 'cort-ai-studio'));
+                $error = is_wp_error($response) ? $response : Diagnostics::make('response_window', [], OpenAI::evidence($response));
+                Progress::report($job['state'], $error, Diagnostics::operation($job, 'writer'), 'cancelled', null, ['usage_status' => 'unknown']);
+                $this->warn($job, __('Local processing stopped. OpenAI did not confirm cancellation, so the request may still run and incur charges.', 'cort-ai-studio'));
             } else {
                 $research = $job['state']['phase'] === 'research_wait';
                 if (!$research && ($response['status'] ?? '') === 'completed') {
@@ -193,8 +211,13 @@ final class Writer
         }
         if ($job['post_id']) {
             $this->warn($job, __('Remaining image steps were skipped.', 'cort-ai-studio'));
+            foreach (array_keys($job['state']['images'] ?? []) as $slot) $this->images->release($job['request_id'], $slot);
+            $job['state']['steps']['image'] = 'cancelled';
+            Progress::mark($job['state'], 'image', 'cancelled');
             $this->finish($job);
         } else {
+            $job['state']['steps'][$this->step($job['state']['phase'] ?? 'prepare')] = 'cancelled';
+            Progress::mark($job['state'], $job['state']['phase'] ?? '', 'cancelled');
             $this->close($job, 'cancelled');
         }
         return $this->commit($job);
@@ -217,6 +240,7 @@ final class Writer
         }
         $quote += count(Article::slots($options)) * Usage::image_estimate($state['rates'], $options['quality']);
         if ($this->over_budget($job, $quote)) {
+            Progress::report($state, Diagnostics::make('budget'), Diagnostics::operation($job, 'writer'), 'failed');
             $this->fail($job, sprintf(
                 /* translators: 1: estimated USD cost, 2: USD budget limit. */
                 __('Planned cost %1$s exceeds the %2$s generation limit. Choose fewer images, lower image quality, or update the limit in Settings.', 'cort-ai-studio'),
@@ -224,6 +248,7 @@ final class Writer
             ));
             return;
         }
+        if (!$options['external']) $state['steps']['research'] = 'skipped';
         $state['phase'] = $options['external'] ? 'research_start' : 'text_start';
     }
 
@@ -235,24 +260,25 @@ final class Writer
             : $this->article->request($state);
         $quote = Usage::quote($payload, $state['rates'], $research ? self::SEARCH_ALLOWANCE : 0, $research);
         if ($this->over_budget($job, $quote)) {
-            $this->response_problem($job, $research, __('The remaining generation budget is too low for this stage.', 'cort-ai-studio'));
+            $this->response_problem($job, $research, Diagnostics::make('budget', Diagnostics::operation($job, 'writer')));
             return;
         }
 
         $state['response_quote'] = $quote;
         $this->checkpoint($job, $research ? 'research_submit' : 'text_submit');
-        $response = $this->api->start($payload);
+        $context = Diagnostics::operation($job, 'writer');
+        $response = $this->api->start($payload, $context);
         if (is_wp_error($response)) {
-            if (!empty($response->get_error_data()['uncertain'])) {
-                $this->uncertain($job, $quote);
-            }
-            $this->response_problem($job, $research, $response->get_error_message());
+            $state['dispatch'] = '';
+            if (!empty($response->get_error_data()['uncertain'])) $this->uncertain($job, $quote);
+            $this->submission_problem($job, $response, $research);
             return;
         }
-        $id = $response['id'] ?? '';
-        if (!is_string($id) || !preg_match('/^resp_[A-Za-z0-9_-]{1,240}$/D', $id)) {
+        $id = OpenAI::response_id($response['id'] ?? null);
+        if ($id === null) {
             $this->measure_response($job, $response, $research);
-            $this->response_problem($job, $research, __('OpenAI did not return a valid background response ID.', 'cort-ai-studio'));
+            $state['dispatch'] = '';
+            $this->submission_problem($job, Diagnostics::make('response_id', $context, OpenAI::evidence($response) + ['retry' => 'confirm']), $research);
             return;
         }
 
@@ -261,7 +287,10 @@ final class Writer
         $state['deadline'] = time() + self::RESPONSE_WAIT;
         $state['retry_at'] = time() + 2;
         $state['phase'] = $research ? 'research_wait' : 'text_wait';
-        if (in_array($response['status'] ?? '', ['completed', 'incomplete', 'failed', 'cancelled'], true)) {
+        unset($state['retry_attempt']);
+        Progress::mark($state, $research ? 'research_start' : 'text_start', 'recovered');
+        $this->checkpoint($job, '');
+        if (!in_array($response['status'] ?? '', ['queued', 'in_progress'], true)) {
             $this->finish_response($job, $research, $response);
         }
     }
@@ -269,22 +298,25 @@ final class Writer
     private function poll(array &$job, bool $research): void
     {
         $state = &$job['state'];
-        $response = $this->api->retrieve($state['response_id']);
+        $context = Diagnostics::operation($job, 'writer');
+        $response = $this->api->retrieve($state['response_id'], $context);
         $expired = time() >= $state['deadline'];
         if (is_wp_error($response)) {
-            $code = $response->get_error_code();
-            if (!$expired && (in_array($code, ['cort_ai_auth', 'cort_ai_permission', 'cort_ai_missing_key', 'cort_ai_invalid_key'], true))) {
-                $state['paused'] = $response->get_error_message();
+            $report = $response->get_error_data()['diagnostic'];
+            if ($report['code'] !== 'response_missing' && !$expired) {
+                if (Retry::schedule($state, $response, 'deadline')) {
+                    Progress::report($state, $response, $context, 'retry_scheduled', null, ['usage_status' => 'pending']);
+                } else {
+                    $this->pause_step($job, $response, 'resume', ['usage_status' => 'pending']);
+                }
                 return;
             }
-            if (!$expired && (!empty($response->get_error_data()['uncertain']) || $code === 'cort_ai_rate')) {
-                $state['retry_at'] = time() + 8;
-                return;
-            }
-            $this->uncertain($job, (float) $state['response_quote']);
-            $this->response_problem($job, $research, $response->get_error_message());
+            $this->lost_response($job, $research, $response);
             return;
         }
+
+        unset($state['retry_attempt']);
+        Progress::mark($state, $state['phase'], 'recovered');
 
         $status = $response['status'] ?? '';
         if (in_array($status, ['queued', 'in_progress'], true)) {
@@ -292,17 +324,18 @@ final class Writer
                 $state['retry_at'] = time() + 4;
                 return;
             }
-            $cancelled = $this->api->cancel($state['response_id']);
+            $cancelled = $this->api->cancel($state['response_id'], $context);
             if (!is_wp_error($cancelled) && ($cancelled['status'] ?? '') === 'completed') {
                 $this->finish_response($job, $research, $cancelled);
                 return;
             }
-            if (is_wp_error($cancelled)) {
-                $this->uncertain($job, (float) $state['response_quote']);
-            } else {
+            if (!is_wp_error($cancelled) && ($cancelled['status'] ?? '') === 'cancelled') {
                 $this->measure_response($job, $cancelled, $research);
+                $error = Diagnostics::make('response_window', $context, OpenAI::evidence($cancelled));
+                $this->response_problem($job, $research, $error);
+            } else {
+                $this->lost_response($job, $research, is_wp_error($cancelled) ? $cancelled : Diagnostics::make('response_window', $context, OpenAI::evidence($response)));
             }
-            $this->response_problem($job, $research, __('The OpenAI response exceeded the waiting window.', 'cort-ai-studio'));
             return;
         }
         $this->finish_response($job, $research, $response);
@@ -314,28 +347,33 @@ final class Writer
         $this->measure_response($job, $response, $research);
         $this->clear_response($state);
         if (($response['status'] ?? '') !== 'completed') {
-            $this->response_problem($job, $research, $this->api->response_error($response)->get_error_message());
+            $this->response_problem($job, $research, $this->api->response_error($response, Diagnostics::operation($job, 'writer')));
             return;
         }
 
         if ($research) {
             $result = $this->sources->from_research($response);
             if (!$result['links'] || !$job['usage']['web_calls']) {
-                $this->response_problem($job, true, __('Web search did not return usable source citations.', 'cort-ai-studio'));
+                $this->response_problem($job, true, Diagnostics::make('research', Diagnostics::operation($job, 'writer'), OpenAI::evidence($response)));
                 return;
             }
             $state['external'] = $result['links'];
             $state['research_notes'] = $result['notes'];
+            Progress::mark($state, 'research_wait', 'recovered');
             $state['phase'] = 'text_start';
             return;
         }
 
         $article = $this->article->decode($response, $state['options']);
         if (is_wp_error($article)) {
+            $state['steps']['text'] = 'completed';
+            $state['phase'] = 'validate';
+            Progress::report($state, $article, Diagnostics::operation($job, 'writer'), 'failed', null, OpenAI::evidence($response));
             $this->fail($job, $article->get_error_message());
             return;
         }
         $state['article'] = $article;
+        Progress::mark($state, 'text_wait', 'recovered');
         $state['phase'] = 'save';
     }
 
@@ -350,23 +388,38 @@ final class Writer
             $render = $this->article->render($article, $options, $allowlist, $job['request_id'], $external);
             $post_id = $this->drafts->create($job, $article, $render['content']);
             if (is_wp_error($post_id)) {
-                $state['paused'] = $post_id->get_error_message();
+                $this->pause_step($job, $post_id, 'resume');
                 return;
             }
             $job['post_id'] = $post_id;
             $this->checkpoint($job, '');
         }
-        foreach ($this->drafts->classify($job['post_id'], $article, $options, $job['request_id']) as $warning) {
+        $state['allowed_links'] = $allowlist;
+        $state['has_research_sources'] = (bool) $external;
+        $state['phase'] = 'metadata';
+    }
+
+    private function metadata(array &$job, bool $skip = false): void
+    {
+        $state = &$job['state'];
+        $article = $state['article'];
+        $issue = null;
+        $warnings = $skip ? [] : $this->drafts->classify($job['post_id'], $article, $state['options'], $job['request_id'], $issue);
+        foreach ($warnings as $warning) {
             $this->warn($job, $warning);
+        }
+        if ($issue) {
+            $this->pause_step($job, $issue, 'resume');
+            return;
         }
 
         $state['categories'] = $article['categories'];
         $state['tags'] = $article['tags'];
-        $state['allowed_links'] = $allowlist;
-        $state['has_research_sources'] = (bool) $external;
         $state['images'] = $article['images'];
         $state['attachments'] = [];
         $state['phase'] = $state['images'] ? 'image' : 'finish';
+        $state['steps']['metadata'] = $skip ? 'skipped' : 'completed';
+        if (!$state['images']) $state['steps']['image'] = 'skipped';
         unset($state['article'], $state['profile'], $state['internal'], $state['external'], $state['research_notes'], $state['category_context']);
     }
 
@@ -383,6 +436,7 @@ final class Writer
         if (!current_user_can('upload_files') || !current_user_can('edit_post', $job['post_id']) ||
             get_post_status($job['post_id']) !== 'draft') {
             $this->warn($job, __('The draft or permissions changed. Remaining images were skipped.', 'cort-ai-studio'));
+            $state['steps']['image'] = 'skipped';
             $state['phase'] = 'finish';
             return;
         }
@@ -395,43 +449,45 @@ final class Writer
         $quote = Usage::image_estimate($state['rates'], $options['quality']);
         if ($this->over_budget($job, $quote)) {
             $this->warn($job, __('The remaining generation budget was too low for additional images.', 'cort-ai-studio'));
+            Progress::report($state, Diagnostics::make('budget'), Diagnostics::operation($job, 'writer'), 'skipped', null, ['severity' => 'warning']);
+            $state['steps']['image'] = 'skipped';
             $state['phase'] = 'finish';
             return;
         }
 
-        if (function_exists('set_time_limit')) {
-            @set_time_limit(150);
-        }
         $this->checkpoint($job, 'image_request');
-        $response = $this->api->image($this->images->prompt($plan, $state['style'], $options['size']), $options['size'], $options['quality']);
+        $context = Diagnostics::operation($job, 'writer');
+        $response = $this->api->image($this->images->prompt($plan, $state['style'], $options['size']), $options['size'], $options['quality'], $context);
         if (is_wp_error($response)) {
-            if (!empty($response->get_error_data()['uncertain'])) {
-                $this->uncertain($job, $quote);
+            $state['dispatch'] = '';
+            if (!empty($response->get_error_data()['uncertain'])) $this->uncertain($job, $quote);
+            if (Retry::schedule($state, $response)) {
+                Progress::report($state, $response, $context, 'retry_scheduled');
+                return;
             }
-            $this->image_warning($job, $slot, $response->get_error_message());
-            $this->next_image($job, $slot);
+            $retry = $response->get_error_data()['diagnostic']['retry'];
+            $this->pause_step($job, $response, in_array($retry, ['safe', 'confirm'], true) ? $retry : 'skip');
             return;
         }
 
-        $job['usage'] = Usage::add($job['usage'], Usage::from_image($response, $state['rates'], $options['quality']));
-        $this->checkpoint($job, 'image_media');
-        $attachment = $this->images->save(
-            $job['post_id'], $job['request_id'], $slot, $plan, $response['data'][0]['b64_json'] ?? null
-        );
-        if (is_wp_error($attachment)) {
-            $this->image_warning($job, $slot, $attachment->get_error_message());
-            $attachment = 0;
+        $part = Usage::from_image($response, $state['rates']);
+        $state['usage_records'] ??= [];
+        if (Usage::record($job['usage'], $state['usage_records'], $part, $response['_cort_http']['request_id'] ?? 'image_' . $slot) && $part['usage_incomplete']) {
+            $this->uncertain($job, max(0.0, $quote - $part['estimated_usd']));
         }
-        $this->next_image($job, $slot, $attachment);
+        $this->checkpoint($job, 'image_media');
+        $encoded = $response['data'][0]['b64_json'] ?? null;
+        $held = $this->images->hold($job['request_id'], $slot, $encoded);
+        $this->store_image($job, $slot, $encoded, $held, OpenAI::evidence($response));
     }
 
     private function recover(array &$job): void
     {
         $state = &$job['state'];
         if (in_array($state['dispatch'], ['text_submit', 'research_submit'], true)) {
-            $research = $state['dispatch'] === 'research_submit';
             $this->uncertain($job, (float) ($state['response_quote'] ?? 0));
-            $this->response_problem($job, $research, __('A previous OpenAI request was interrupted and its result could not be confirmed.', 'cort-ai-studio'));
+            $state['dispatch'] = '';
+            $this->pause_step($job, Diagnostics::make('content', Diagnostics::operation($job, 'writer'), ['usage_status' => 'unknown', 'retry' => 'confirm']), 'confirm');
             return;
         }
 
@@ -444,12 +500,36 @@ final class Writer
         $attachment = $this->images->existing($job['post_id'], $job['request_id'], $slot);
         if ($attachment) {
             $this->images->ensure_alt($attachment, $state['images'][$slot]['alt']);
+            $this->next_image($job, $slot, $attachment);
+            return;
+        }
+        $encoded = $this->images->held($job['request_id'], $slot);
+        if ($state['dispatch'] === 'image_media' && $encoded !== null) {
+            $this->store_image($job, $slot, $encoded, true);
+            return;
         }
         if ($state['dispatch'] === 'image_request') {
             $this->uncertain($job, Usage::image_estimate($state['rates'], $state['options']['quality']));
+            $state['dispatch'] = '';
+            $this->pause_step($job, Diagnostics::make('content', Diagnostics::operation($job, 'writer'), ['usage_status' => 'unknown', 'retry' => 'confirm']), 'confirm');
+            return;
         }
-        if (!$attachment) {
-            $this->image_warning($job, $slot, __('The request was interrupted. This image was skipped to avoid a possible duplicate charge.', 'cort-ai-studio'));
+        $this->image_warning($job, $slot, __('The temporary image could not be recovered. The draft is preserved.', 'cort-ai-studio'));
+        $this->next_image($job, $slot);
+    }
+
+    private function store_image(array &$job, string $slot, mixed $encoded, bool $held, array $evidence = []): void
+    {
+        $state = &$job['state'];
+        $attachment = $this->images->save($job['post_id'], $job['request_id'], $slot, $state['images'][$slot], $encoded);
+        if (is_wp_error($attachment)) {
+            if ($held) {
+                $this->pause_step($job, $attachment, 'resume', $evidence);
+                return;
+            }
+            Progress::report($state, $attachment, Diagnostics::operation($job, 'writer'), 'skipped', null, ['severity' => 'warning'] + $evidence);
+            $this->image_warning($job, $slot, $attachment->get_error_message());
+            $attachment = 0;
         }
         $this->next_image($job, $slot, $attachment);
     }
@@ -459,8 +539,13 @@ final class Writer
         $state = &$job['state'];
         if ($attachment) {
             $state['attachments'][$slot] = $attachment;
+            Progress::mark($state, 'image', 'recovered');
+        } else {
+            $state['steps']['image'] = 'needs_review';
         }
+        $this->images->release($job['request_id'], $slot);
         unset($state['images'][$slot]);
+        unset($state['retry_attempt']);
         $state['dispatch'] = '';
         $state['phase'] = $state['images'] ? 'image' : 'finish';
     }
@@ -470,11 +555,13 @@ final class Writer
         $attachments = $job['state']['attachments'] ?? [];
         foreach ($this->drafts->apply_images($job['post_id'], $job['request_id'], $attachments) as $warning) {
             $this->warn($job, $warning);
+            Progress::report($job['state'], Diagnostics::make('post'), Diagnostics::operation($job, 'writer'), 'needs_review', null, ['severity' => 'warning']);
         }
         $this->inspect_draft($job, $attachments);
         if ($job['usage']['usage_incomplete']) {
-            $this->warn($job, __('Some API usage could not be measured. Check the OpenAI dashboard for the billed amount.', 'cort-ai-studio'));
+            $this->warn($job, __('The estimated subtotal covers recorded usage. OpenAI may have billed additional usage for steps without complete measurements.', 'cort-ai-studio'));
         }
+        $job['state']['steps']['finish'] = 'completed';
         $this->close($job, $job['state']['warnings'] ? 'partial' : 'complete');
     }
 
@@ -523,9 +610,12 @@ final class Writer
 
     private function commit(array $job): array|WP_Error
     {
+        $updates = $job['state']['history_updates'] ?? [];
+        unset($job['state']['history_updates']);
         if (!$this->jobs->store($job, true)) {
             return $this->storage_error();
         }
+        Progress::sync($updates);
         $job['lease_until'] = 0;
         return $this->view($job);
     }
@@ -541,31 +631,102 @@ final class Writer
 
     private function measure_response(array &$job, array $response, bool $research): void
     {
-        $state = $job['state'];
+        $state = &$job['state'];
         $usage = Usage::from_response($response, $job['model'], $state['rates'], $research);
-        $job['usage'] = Usage::add($job['usage'], $usage);
-        if ($usage['usage_incomplete']) {
+        $state['usage_records'] ??= [];
+        $id = OpenAI::response_id($response['id'] ?? null);
+        if (Usage::record($job['usage'], $state['usage_records'], $usage, $id) && $usage['usage_incomplete']) {
             $this->uncertain($job, max(0.0, (float) ($state['response_quote'] ?? 0) - $usage['estimated_usd']));
         }
     }
 
-    private function response_problem(array &$job, bool $research, string $message): void
+    private function response_problem(array &$job, bool $research, WP_Error $error): void
     {
         $this->clear_response($job['state']);
-        if ($research) {
+        if ($research && empty($job['state']['options']['require_sources'])) {
+            Progress::report($job['state'], $error, Diagnostics::operation($job, 'writer'), 'skipped', null, ['severity' => 'warning']);
             $this->warn($job, sprintf(
                 /* translators: %s: explanation of the web research failure. */
-                __('Web research was skipped. %s', 'cort-ai-studio'), $message
+                __('Web research was skipped. %s', 'cort-ai-studio'), $error->get_error_message()
             ));
+            $job['state']['steps']['research'] = 'skipped';
             $job['state']['phase'] = 'text_start';
         } else {
-            $this->fail($job, $message);
+            Progress::report($job['state'], $error, Diagnostics::operation($job, 'writer'), 'failed');
+            $this->fail($job, $error->get_error_message());
+        }
+    }
+
+    private function submission_problem(array &$job, WP_Error $error, bool $research): void
+    {
+        $state = &$job['state'];
+        $retry = $error->get_error_data()['diagnostic']['retry'] ?? 'intervention';
+        if (Retry::schedule($state, $error)) {
+            Progress::report($state, $error, Diagnostics::operation($job, 'writer'), 'retry_scheduled');
+        } elseif (in_array($retry, ['safe', 'confirm'], true)) {
+            $this->pause_step($job, $error, $retry);
+        } else {
+            $this->response_problem($job, $research, $error);
+        }
+    }
+
+    private function lost_response(array &$job, bool $research, WP_Error $error): void
+    {
+        $state = &$job['state'];
+        $this->uncertain($job, (float) ($state['response_quote'] ?? 0));
+        $this->pause_step($job, $error, 'confirm', ['usage_status' => 'unknown', 'retry' => 'confirm', 'response_id' => $state['response_id']]);
+        $this->clear_response($state);
+        $state['phase'] = $research ? 'research_start' : 'text_start';
+    }
+
+    private function pause_step(array &$job, WP_Error $error, string $mode, array $evidence = []): void
+    {
+        $state = &$job['state'];
+        $report = Progress::report($state, $error, Diagnostics::operation($job, 'writer'), 'pending', null, $evidence);
+        $state['failure'] = ['id' => $report['id'], 'mode' => $mode, 'retry_at' => Retry::time($report)];
+        $state['paused'] = $report['title'] . '. ' . $report['resolution'];
+    }
+
+    private function authorize_recovery(array &$job, string $action, bool $confirmed, string $error_id): bool
+    {
+        $state = $job['state'];
+        if ($action === 'skip') return $error_id === ($state['failure']['id'] ?? null) && $this->skippable($state);
+        return Progress::permits($state, $action, $confirmed, $error_id);
+    }
+
+    private function skippable(array $state): bool
+    {
+        $phase = $state['phase'] ?? '';
+        return in_array($phase, ['image', 'metadata'], true) || ($phase === 'research_start' && empty($state['options']['require_sources']));
+    }
+
+    private function skip_step(array &$job): void
+    {
+        $state = &$job['state'];
+        Progress::mark($state, $state['phase'], 'skipped');
+        switch ($state['phase']) {
+            case 'image':
+                $slot = array_key_first($state['images']);
+                $this->image_warning($job, $slot, __('The operation continued without this image.', 'cort-ai-studio'));
+                $this->next_image($job, $slot);
+                break;
+            case 'metadata':
+                $this->warn($job, __('The operation continued without verifying the draft metadata. Review the fields in WordPress.', 'cort-ai-studio'));
+                $this->metadata($job, true);
+                break;
+            case 'research_start':
+                Progress::mark($state, 'research_wait', 'skipped');
+                $this->warn($job, __('The operation continued without external sources.', 'cort-ai-studio'));
+                $state['steps']['research'] = 'skipped';
+                $state['phase'] = 'text_start';
+                $this->clear_response($state);
+                break;
         }
     }
 
     private function clear_response(array &$state): void
     {
-        unset($state['response_id'], $state['response_quote'], $state['deadline'], $state['retry_at']);
+        unset($state['response_id'], $state['response_quote'], $state['deadline'], $state['retry_at'], $state['retry_attempt']);
         $state['dispatch'] = '';
     }
 
@@ -600,6 +761,7 @@ final class Writer
 
     private function fail(array &$job, string $message): void
     {
+        $job['state']['steps'][$this->step($job['state']['phase'] ?? 'prepare')] = 'failed';
         $this->warn($job, $message);
         $this->close($job, 'failed');
     }
@@ -607,7 +769,7 @@ final class Writer
     private function close(array &$job, string $status): void
     {
         $job['status'] = $status;
-        $job['state'] = array_intersect_key($job['state'], array_flip(['warnings', 'seo', 'categories', 'tags', 'attachments', 'keyword_usage']));
+        $job['state'] = array_intersect_key($job['state'], array_flip(['phase', 'steps', 'diagnostics', 'history_updates', 'usage_records', 'warnings', 'seo', 'categories', 'tags', 'attachments', 'keyword_usage']));
     }
 
     private function view(array $job): array
@@ -621,6 +783,7 @@ final class Writer
             'research_start', 'research_wait' => __('Researching external sources…', 'cort-ai-studio'),
             'text_start', 'text_wait' => __('Generating the article…', 'cort-ai-studio'),
             'save' => __('Saving the WordPress draft…', 'cort-ai-studio'),
+            'metadata' => __('Saving draft and SEO metadata…', 'cort-ai-studio'),
             'image' => match ($slot) {
                 'featured' => __('Generating the featured image…', 'cort-ai-studio'),
                 'content_1' => __('Generating content image 1…', 'cort-ai-studio'),
@@ -632,6 +795,16 @@ final class Writer
 
         $delay = max(0, (int) ($state['retry_at'] ?? 0) - time());
         $busy = $active && $job['lease_until'] > time();
+        $failure = $state['failure'] ?? [];
+        $mode = $failure['mode'] ?? '';
+        $steps = $state['steps'] ?? [];
+        if (isset($state['options']) && empty($state['options']['external'])) $steps['research'] = 'skipped';
+        $step = $this->step($phase);
+        if ($step === 'image' && $active) unset($steps['image']);
+        $progress = Progress::steps([
+            'prepare' => 'Prepare context', 'research' => 'Web research', 'text' => 'Generate article', 'validate' => 'Validate article',
+            'save' => 'Save WordPress draft', 'metadata' => 'Save draft metadata', 'image' => 'Generate and save images', 'finish' => 'Finalize draft',
+        ], $step, !empty($state['paused']) ? 'needs_review' : ($active && ($busy || $delay || str_ends_with($phase, '_wait')) ? 'running' : 'pending'), $steps);
         return [
             'id' => $job['id'],
             'status' => $job['status'],
@@ -640,8 +813,16 @@ final class Writer
             'pause' => $state['paused'] ?? '',
             'retry_ms' => max(150, min(10000, $delay * 1000), $busy ? 2500 : 0),
             'can_stop' => $active && $this->can_stop($job),
+            'can_resume' => $active && ($mode === '' || $mode === 'resume'),
+            'can_retry' => $active && in_array($mode, ['safe', 'confirm'], true),
+            'can_skip' => $active && $failure && $this->skippable($state),
+            'confirmation_required' => $mode === 'confirm',
+            'recovery_id' => $failure['id'] ?? '',
+            'retry_available_at' => $failure['retry_at'] ?? null,
+            'progress' => $phase === '' ? [] : $progress,
+            'diagnostics' => array_values($state['diagnostics'] ?? []),
             'draft_saved' => $job['post_id'] > 0,
-            'post' => !$active && $job['post_id'] ? $this->drafts->result($job['post_id']) : null,
+            'post' => $job['post_id'] ? $this->drafts->result($job['post_id']) : null,
             'warnings' => $state['warnings'] ?? [],
             'usage' => $job['usage'],
             'keyword_usage' => $state['keyword_usage'] ?? null,
@@ -649,6 +830,15 @@ final class Writer
             'categories' => $state['categories'] ?? [],
             'tags' => $state['tags'] ?? [],
         ];
+    }
+
+    private function step(string $phase): string
+    {
+        return match ($phase) {
+            'research_start', 'research_wait' => 'research',
+            'text_start', 'text_wait' => 'text',
+            default => $phase,
+        };
     }
 
     private function can_stop(array $job): bool

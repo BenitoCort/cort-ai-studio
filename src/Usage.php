@@ -89,7 +89,7 @@ final class Usage
     {
         $usage = self::empty();
         $tokens = is_array($body['usage'] ?? null) ? $body['usage'] : [];
-        $usage['usage_incomplete'] = !isset($tokens['input_tokens'], $tokens['output_tokens']) ? 1 : 0;
+        $usage['usage_incomplete'] = self::has_tokens($body) ? 0 : 1;
         $usage['input_tokens'] = self::count($tokens['input_tokens'] ?? 0);
         $usage['output_tokens'] = self::count($tokens['output_tokens'] ?? 0);
         $cached = min($usage['input_tokens'], self::count($tokens['input_tokens_details']['cached_tokens'] ?? 0));
@@ -108,25 +108,40 @@ final class Usage
         return $usage;
     }
 
-    public static function from_image(array $body, array $rates, string $quality): array
+    public static function from_image(array $body, array $rates): array
     {
         $usage = self::empty();
         $tokens = is_array($body['usage'] ?? null) ? $body['usage'] : [];
         $usage['images'] = !empty($body['data'][0]['b64_json']) ? 1 : 0;
         $usage['input_tokens'] = self::count($tokens['input_tokens'] ?? 0);
         $usage['output_tokens'] = self::count($tokens['output_tokens'] ?? 0);
-        if (!isset($tokens['input_tokens'], $tokens['output_tokens'])) {
-            $usage['usage_incomplete'] = 1;
-            $usage['estimated_usd'] = self::image_estimate($rates, $quality);
-            return $usage;
-        }
-        $image_input = min($usage['input_tokens'], self::count($tokens['input_tokens_details']['image_tokens'] ?? 0));
+        $usage['usage_incomplete'] = self::has_tokens($body) ? 0 : 1;
+        $breakdown = $tokens['input_tokens_details']['image_tokens'] ?? null;
+        $image_input = min($usage['input_tokens'], self::count($breakdown));
         $text_input = $usage['input_tokens'] - $image_input;
+        if ($usage['input_tokens'] > 0 && !self::token($breakdown)) {
+            $text_input = 0;
+            $usage['usage_incomplete'] = 1;
+        }
         $usage['estimated_usd'] = (
             $text_input * $rates['image_text'] + $image_input * $rates['image_input'] +
             $usage['output_tokens'] * $rates['image_output']
         ) / 1000000;
         return $usage;
+    }
+
+    public static function has_tokens(array $body): bool
+    {
+        $tokens = $body['usage'] ?? null;
+        return is_array($tokens) && self::token($tokens['input_tokens'] ?? null) && self::token($tokens['output_tokens'] ?? null);
+    }
+
+    public static function record(array &$total, array &$recorded, array $part, ?string $id): bool
+    {
+        if ($id !== null && isset($recorded[$id])) return false;
+        if ($id !== null) $recorded[$id] = true;
+        $total = self::add($total, $part);
+        return true;
     }
 
     public static function quote(array $payload, array $rates, int $extra_input = 0, bool $research = false): float
@@ -164,6 +179,11 @@ final class Usage
 
     private static function count(mixed $value): int
     {
-        return is_numeric($value) ? max(0, min(100000000, (int) $value)) : 0;
+        return self::token($value) ? (int) $value : 0;
+    }
+
+    private static function token(mixed $value): bool
+    {
+        return is_int($value) && $value >= 0 && $value <= 100000000;
     }
 }

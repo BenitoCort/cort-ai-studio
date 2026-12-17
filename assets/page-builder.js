@@ -4,6 +4,7 @@
     const root = document.querySelector('[data-page-builder]');
     if (!config || !root) return;
     const labels = config.strings;
+    const diagnostics = window.CortAIStudioDiagnostics;
     const tones = {generating: 'info', applying: 'info', restoring: 'info', preview: 'info',
         applied: 'success', restored: 'success', failed: 'danger', conflict: 'warning'};
     const find = (name) => root.querySelector(`[data-${name}]`);
@@ -40,7 +41,7 @@
     const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
     const layoutName = (value) => ({default: 'Default (theme)', elementor_header_footer: 'Elementor Full Width', elementor_canvas: 'Elementor Canvas', auto: 'Automatic', preserve: 'Keep existing layout'}[value] || 'Default (theme)');
 
-    function error(message = '') { find('error').hidden = !message; find('error').textContent = message; }
+    function error(message = '') { diagnostics.error(find('error'), message); }
     function endpoint(path) {
         const url = new URL(config.root, location.href);
         const [part, query] = path.split('?');
@@ -77,6 +78,8 @@
             const message = typeof data?.message === 'string' && data.message ? data.message : labels.http_error.replace('%s', response.status);
             const err = new Error(expired ? labels.session : message);
             err.code = data?.code;
+            err.diagnostic = data?.data?.diagnostic;
+            err.httpStatus = response.status;
             err.retryable = response.status >= 500 || (response.ok && !data);
             throw err;
         }
@@ -268,7 +271,10 @@
         find('result').hidden = false;
         find('stage').textContent = labels[operation.status] || operation.status;
         find('stage').dataset.tone = tones[operation.status] || 'neutral';
-        find('summary').textContent = operation.pause || operation.summary || operation.stage_label || operation.stage;
+        find('summary').textContent = (operation.diagnostics?.length ? '' : operation.pause) || operation.summary || operation.stage_label || operation.stage;
+        diagnostics.progress(find('steps'), operation.progress);
+        diagnostics.render(find('diagnostics'), operation.diagnostics);
+        diagnostics.actions(find('recovery'), operation, busy || Boolean(loop), recover);
         const placeholders = find('image-placeholders');
         const images = operation.image_placeholders;
         placeholders.replaceChildren();
@@ -313,16 +319,17 @@
             }
             designReport.append(list, node('p', operation.design_quality.validation_scope));
         }
-        find('resume').hidden = !active(operation) || Boolean(loop);
+        find('resume').hidden = !operation.can_resume || Boolean(loop);
         find('discard').hidden = ['applied', 'restored', 'cancelled', 'applying', 'restoring'].includes(operation.status);
+        find('discard').textContent = active(operation) ? 'Cancel Operation' : 'Discard proposal';
         find('warnings').replaceChildren(...operation.warnings.map((warning) => node('li', warning)));
         if (operation.usage.usage_incomplete) find('warnings').append(node('li', labels.partial_usage));
         find('warnings').hidden = !find('warnings').children.length;
         const usage = [
-            ['Input tokens', number.format(operation.usage.input_tokens)],
-            ['Output tokens', number.format(operation.usage.output_tokens)],
+            [operation.usage.usage_incomplete ? 'Recorded input tokens' : 'Input tokens', number.format(operation.usage.input_tokens)],
+            [operation.usage.usage_incomplete ? 'Recorded output tokens' : 'Output tokens', number.format(operation.usage.output_tokens)],
             ['Images', number.format(operation.usage.images)],
-            ['Estimated cost', usd.format(operation.usage.estimated_usd)],
+            [operation.usage.usage_incomplete ? 'Estimated subtotal' : 'Estimated cost', usd.format(operation.usage.estimated_usd)],
         ];
         find('usage').replaceChildren(...usage.map(([label, value]) => {
             const card = node('div');
@@ -360,12 +367,29 @@
                 draw();
                 if (operation.pause) break;
             }
-            catch (err) { if (!err.retryable || retries++ >= 3) { error(err.message); break; } await wait(retries * 1800); }
+            catch (err) { if (!err.retryable || retries++ >= 3) { error(err); break; } await wait(retries * 1800); }
         }
     }
     function begin() {
-        if (loop || !active(operation)) return;
+        if (loop || !active(operation) || operation.pause) return;
         error(); loop = drive().finally(() => { loop = null; draw(); refreshHistory().catch(() => {}); }); draw();
+    }
+
+    async function recover(action, confirmed = false) {
+        if (busy || loop || !active(operation)) return;
+        if (!operation.pause && action === 'resume') { begin(); return; }
+        busy = true;
+        error();
+        draw();
+        try {
+            updateOperation(await request(`operations/${operation.id}/advance`, 'POST', {action, confirmed, diagnostic_id: operation.recovery_id}));
+        } catch (err) {
+            error(err);
+        } finally {
+            busy = false;
+            draw();
+        }
+        if (!operation.pause) begin();
     }
     async function refreshHistory() {
         const epoch = ++historyEpoch;
@@ -395,7 +419,7 @@
             const tr = node('tr');
             const cells = [[item.title, item.created_at + ' UTC'], [item.operation, item.status],
                 [item.model, item.usage.input_tokens + ' / ' + item.usage.output_tokens],
-                [String(item.usage.images), usd.format(item.usage.estimated_usd)]];
+                [String(item.usage.images), usd.format(item.usage.estimated_usd) + (item.usage.usage_incomplete ? ' recorded subtotal' : '')]];
             cells.forEach(([main, detail], index) => {
                 const cell = node('td', main);
                 const caption = node('small', detail);
@@ -406,7 +430,20 @@
                 cell.append(caption);
                 tr.append(cell);
             });
-            const td = node('td', item.backup_id); const button = node('button', 'Review'); button.type = 'button'; button.className = 'button'; button.addEventListener('click', () => { if (busy || loop) return; openOperation(current?.id === item.id ? current : item); find('result').scrollIntoView({block: 'start'}); }); td.append(button); tr.append(td); return tr;
+            const td = node('td', item.backup_id);
+            const button = node('button', 'Review');
+            button.type = 'button';
+            button.className = 'button';
+            button.addEventListener('click', async () => {
+                if (busy || loop) return;
+                busy = true;
+                try {
+                    openOperation(current?.id === item.id ? current : await request(`operations/${item.id}`));
+                    find('result').scrollIntoView({block: 'start'});
+                } catch (err) { error(err); }
+                finally { busy = false; draw(); }
+            });
+            td.append(button); tr.append(td); return tr;
         }));
         lock();
         return result;
@@ -424,6 +461,7 @@
         } catch (err) {
             status = null;
             statusError = err.message;
+            error(err);
         } finally {
             lock();
         }
@@ -442,7 +480,7 @@
             begin();
             find('result').scrollIntoView({block: 'start'});
         } catch (err) {
-            error(err.message);
+            error(err);
             if (!err.retryable) requestId = null;
             if (['cort_ai_pb_active', 'cort_ai_pb_key', 'cort_ai_pb_create_permission'].includes(err.code)) {
                 const result = await refreshHistory().catch(() => null);
@@ -458,7 +496,7 @@
         openOperation(proposal);
         find('result').scrollIntoView({block: 'start'});
     });
-    find('resume').addEventListener('click', begin);
+    find('resume').addEventListener('click', () => recover('resume'));
     find('refresh').addEventListener('click', async () => { if (!operation) return; busy = true; error(); lock(); try { updateOperation(await request('operations/' + operation.id)); await refreshHistory(); } catch (err) { error(err.message); } finally { busy = false; draw(); } });
     find('load-preview').addEventListener('click', () => { if (!operation?.preview_url) return; const link = node('a'); if (!safeLink(link, operation.preview_url)) { error(labels.network); return; } frame.src = link.href; find('preview-scroll').hidden = false; });
     find('device').addEventListener('change', () => { frame.width = find('device').value; });

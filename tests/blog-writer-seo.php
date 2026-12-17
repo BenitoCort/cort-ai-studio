@@ -180,6 +180,7 @@ function advance(array $job, bool $stop_at_save = false): array
     global $writer;
     for ($step = 0; $step < 12 && $job['status'] === 'running'; ++$step) {
         $job = usable($writer->advance($job['id']));
+        if ($job['can_skip']) $job = usable($writer->advance($job['id'], 'skip', false, $job['recovery_id']));
         expect($job['pause'] === '', $job['pause']);
         if ($stop_at_save && $job['draft_saved']) {
             return $job;
@@ -276,13 +277,13 @@ $research_mode = 'empty';
 $job = advance(start('es', ['external' => true]));
 $post = reopened($job);
 assert_no_external($job, $post);
-expect(str_contains(implode(' ', $job['warnings']), 'did not return usable source citations'), 'Missing research warning on a saved draft.');
+expect(($job['diagnostics'][0]['code'] ?? '') === 'research' && $job['diagnostics'][0]['recovery'] === 'skipped', 'Missing research diagnosis on a saved draft.');
 echo "PASS Search without usable results.\n";
 
 $research_mode = 'error';
 $job = advance(start('en', ['external' => true]));
 assert_no_external($job, reopened($job));
-expect(str_contains(implode(' ', $job['warnings']), 'Web research was skipped') &&
+expect(($job['diagnostics'][0]['code'] ?? '') === 'server' && $job['diagnostics'][0]['recovery'] === 'skipped' &&
     array_column($requests, 0) === ['research', 'text'], 'Research failure should warn and still save the draft.');
 $research_mode = 'success';
 echo "PASS Search failure.\n";

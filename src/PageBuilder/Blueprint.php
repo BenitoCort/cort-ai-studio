@@ -4,6 +4,7 @@ namespace CortAIStudio\PageBuilder;
 use CortAIStudio\Settings;
 use CortAIStudio\Text;
 use WP_Error;
+use CortAIStudio\OpenAI;
 
 defined('ABSPATH') || exit;
 
@@ -120,24 +121,14 @@ PROMPT,
         if (is_wp_error($plan)) return $plan;
         if (isset($plan['direction']) && !array_key_exists('updates', $plan)) $plan['updates'] = [];
         foreach (['sections' => 12, 'updates' => 80, 'images' => 2] as $key => $limit) if (!is_array($plan[$key] ?? null) || !array_is_list($plan[$key]) || count($plan[$key]) > $limit) return ElementorAdapter::error('plan', __('OpenAI did not return a valid page proposal.', 'cort-ai-studio'));
-        if (!empty($plan['unsupported_reason'])) return ElementorAdapter::error('scope', Text::plain($plan['unsupported_reason'], 500));
+        if (!empty($plan['unsupported_reason'])) return ElementorAdapter::error('scope', __('OpenAI could not produce this proposal within the supported Elementor scope.', 'cort-ai-studio'));
         $plan['summary'] = Text::plain($plan['summary'] ?? '', 1000);
         return $plan;
     }
 
     private function json_response(array $response): array|WP_Error
     {
-        $text = '';
-        foreach ($response['output'] ?? [] as $message) {
-            if (($message['type'] ?? '') !== 'message' || ($message['role'] ?? '') !== 'assistant') continue;
-            foreach ($message['content'] ?? [] as $part) {
-                if (($part['type'] ?? '') === 'refusal') return ElementorAdapter::error('refusal', __('OpenAI declined these instructions.', 'cort-ai-studio'));
-                if (($part['type'] ?? '') === 'output_text' && is_string($part['text'] ?? null)) $text .= $part['text'];
-            }
-        }
-        $plan = json_decode($text, true, 32);
-        if (!is_array($plan)) return ElementorAdapter::error('plan', __('OpenAI did not return a valid structured proposal.', 'cort-ai-studio'));
-        return $plan;
+        return OpenAI::structured($response);
     }
 
     public function apply(array $original, array $plan, array $options, array $media, array $design, string $layout): array|WP_Error

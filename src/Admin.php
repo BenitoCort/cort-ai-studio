@@ -56,7 +56,7 @@ final class Admin
         }
         self::module_styles();
         $script = 'assets/admin.js';
-        wp_enqueue_script('cort-ai-studio-admin', plugins_url($script, CORT_AI_STUDIO_FILE), [],
+        wp_enqueue_script('cort-ai-studio-admin', plugins_url($script, CORT_AI_STUDIO_FILE), ['cort-ai-diagnostics'],
             CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $script), true);
         $efforts = [];
         foreach (Settings::models() as $model => $label) {
@@ -87,7 +87,6 @@ final class Admin
                 'images' => __('Images generated', 'cort-ai-studio'),
                 'web' => __('Web search calls', 'cort-ai-studio'),
                 'cost' => __('Estimated cost (USD)', 'cort-ai-studio'),
-                'usage_partial' => __('Some usage could not be measured.', 'cort-ai-studio'),
                 'category_suggestions' => __('Suggested categories', 'cort-ai-studio'),
                 'tag_suggestions' => __('Suggested tags', 'cort-ai-studio'),
                 'seo_title' => __('SEO title', 'cort-ai-studio'),
@@ -119,6 +118,13 @@ final class Admin
         $file = 'assets/admin-modules.css';
         wp_enqueue_style('cort-ai-studio-modules', plugins_url($file, CORT_AI_STUDIO_FILE),
             ['cort-ai-studio-admin', 'dashicons'], CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $file));
+        $script = 'assets/diagnostics.js';
+        wp_register_script('cort-ai-diagnostics', plugins_url($script, CORT_AI_STUDIO_FILE), [],
+            CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__) . '/' . $script), true);
+        if (current_user_can('manage_options')) {
+            wp_add_inline_script('cort-ai-diagnostics', 'window.CortAIDiagnosticsSettings = ' .
+                wp_json_encode(admin_url('admin.php?page=' . self::SETTINGS . '#cort-connection-test'), JSON_HEX_TAG) . ';', 'before');
+        }
     }
 
     public function dashboard(): void

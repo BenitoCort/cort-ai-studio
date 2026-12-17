@@ -55,14 +55,19 @@ $module_header = [
                         <?php $this->select('cort-effort', 'settings[effort]', Settings::efforts($settings['model']), $settings['effort']); ?>
                     </div>
                 </div>
-                <div class="cort-ai-connection-test">
-                    <button type="button" class="button" data-test <?php disabled(!$configured); ?>>
+                <div class="cort-ai-connection-test" id="cort-connection-test">
+                    <button type="button" class="button" data-test>
                         <?php esc_html_e('Test Connection', 'cort-ai-studio'); ?>
                     </button>
                     <p class="cort-ai-connection cort-ai-pill cort-ai-pill--state" data-connection data-state="<?php echo esc_attr($connection['state']); ?>" role="status">
                         <?php echo esc_html($connection['label']); ?>
                     </p>
-                    <p class="description"><?php esc_html_e('Save changes before testing the selected model.', 'cort-ai-studio'); ?></p>
+                    <p class="description"><?php esc_html_e('Checks the saved key and model access without generating content or using tokens.', 'cort-ai-studio'); ?></p>
+                    <p class="description"><?php esc_html_e('Text, research, and image analysis use temporary OpenAI background storage.', 'cort-ai-studio'); ?>
+                        <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer"><?php esc_html_e('OpenAI data controls', 'cort-ai-studio'); ?></a>
+                    </p>
+                    <dl class="cort-ai-diagnostic-fields" data-connection-checks hidden></dl>
+                    <div class="cort-ai-diagnostic-stack" data-connection-errors aria-live="polite" hidden></div>
                 </div>
             </section>
 
@@ -130,7 +135,7 @@ $module_header = [
         <details class="cort-ai-card cort-ai-pricing cort-ai-disclosure">
             <summary><span class="cort-ai-icon dashicons dashicons-money-alt" data-accent="slate" aria-hidden="true"></span><?php esc_html_e('Cost estimate rates', 'cort-ai-studio'); ?></summary>
             <p>
-                <?php esc_html_e('Values are in USD. Image planning estimates are used before generation and when image usage is unavailable.', 'cort-ai-studio'); ?>
+                <?php esc_html_e('Values are in USD. Per-image planning estimates are used for spending checks. The recorded subtotal uses reported usage.', 'cort-ai-studio'); ?>
                 <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener noreferrer"><?php esc_html_e('OpenAI pricing', 'cort-ai-studio'); ?></a>
             </p>
             <div class="cort-ai-fields">
@@ -149,4 +154,21 @@ $module_header = [
 
         <div class="cort-ai-submit cort-ai-card cort-ai-action-bar"><?php submit_button(__('Save settings', 'cort-ai-studio'), 'primary', 'submit', false); ?></div>
     </form>
+    <details class="cort-ai-card cort-ai-disclosure cort-ai-history" data-error-history>
+        <summary><span class="cort-ai-icon dashicons dashicons-clipboard" data-accent="slate" aria-hidden="true"></span><?php esc_html_e('Error History', 'cort-ai-studio'); ?></summary>
+        <p><?php esc_html_e('The site keeps its latest 100 diagnostic reports. Only site administrators can view or clear them here.', 'cort-ai-studio'); ?></p>
+        <div class="cort-ai-actions" data-history-filters hidden>
+            <label><?php esc_html_e('Module', 'cort-ai-studio'); ?> <select data-module></select></label>
+            <label><?php esc_html_e('Error type', 'cort-ai-studio'); ?> <select data-category></select></label>
+            <button class="button" type="button" data-history-refresh><?php esc_html_e('Refresh', 'cort-ai-studio'); ?></button>
+            <button class="button" type="button" data-history-clear><?php esc_html_e('Clear Error History', 'cort-ai-studio'); ?></button>
+        </div>
+        <div class="cort-ai-notice cort-ai-actions" data-history-confirm hidden>
+            <span><?php esc_html_e('Remove all diagnostic reports from Error History?', 'cort-ai-studio'); ?></span>
+            <button class="button" type="button" data-history-remove><?php esc_html_e('Clear reports', 'cort-ai-studio'); ?></button>
+            <button class="button" type="button" data-history-keep><?php esc_html_e('Keep reports', 'cort-ai-studio'); ?></button>
+        </div>
+        <p data-history-status role="status"></p>
+        <div class="cort-ai-diagnostic-stack" data-history-list></div>
+    </details>
 </div>

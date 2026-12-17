@@ -30,6 +30,7 @@ $usage_available = $metrics || $page_metrics;
 $usage_scope = $metrics && $page_metrics ? __('Blog Writer + Page Builder', 'cort-ai-studio')
     : ($page_metrics ? 'AI Page Builder' : 'AI Blog Writer');
 $sum = static fn(string $key): int => (int) ($metrics[$key] ?? 0) + (int) ($page_metrics[$key] ?? 0);
+$incomplete = $sum('incomplete') > 0;
 $stats = [
     'articles' => [__('Articles generated', 'cort-ai-studio'), $metrics ? number_format_i18n((int) $metrics['articles']) : null,
         'AI Blog Writer', 'media-document', 'violet'],
@@ -39,9 +40,9 @@ $stats = [
         __('Saved updates', 'cort-ai-studio'), 'chart-line', 'rose'],
     'images' => [__('Images generated', 'cort-ai-studio'), $usage_available ? number_format_i18n($sum('images')) : null,
         $usage_scope, 'images-alt2', 'rose'],
-    'tokens' => [__('Tokens consumed', 'cort-ai-studio'), $usage_available ? number_format_i18n($sum('tokens')) : null,
+    'tokens' => [__('Recorded tokens', 'cort-ai-studio'), $usage_available ? number_format_i18n($sum('tokens')) : null,
         $usage_scope, 'performance', 'blue'],
-    'cost' => [__('Estimated cost (USD)', 'cort-ai-studio'),
+    'cost' => [$incomplete ? __('Estimated subtotal (USD)', 'cort-ai-studio') : __('Estimated cost (USD)', 'cort-ai-studio'),
         $usage_available ? Usage::dollars((float) ($metrics['cost'] ?? 0) + (float) ($page_metrics['cost'] ?? 0)) : null,
         $usage_scope, 'money-alt', 'violet'],
 ];
@@ -114,10 +115,10 @@ if (!$can_build_pages) unset($stats['pages']);
                     </div>
                 <?php endforeach; ?>
             </dl>
-            <?php if ($sum('incomplete')) : ?>
+            <?php if ($incomplete) : ?>
                 <p class="cort-ai-dashboard-usage-note">
                     <span class="dashicons dashicons-info-outline" aria-hidden="true"></span>
-                    <?php esc_html_e('Some generations have incomplete usage data.', 'cort-ai-studio'); ?>
+                    <?php esc_html_e('Unknown usage may add charges beyond the recorded subtotal. AI SEO Optimizer usage is shown per document.', 'cort-ai-studio'); ?>
                 </p>
             <?php endif; ?>
         </section>
@@ -198,7 +199,7 @@ if (!$can_build_pages) unset($stats['pages']);
                                 </div>
                                 <div class="cort-ai-dashboard-entry-result">
                                     <span class="cort-ai-pill" data-tone="<?php echo esc_attr($tone); ?>"><?php echo esc_html($status); ?></span>
-                                    <span><span class="screen-reader-text"><?php esc_html_e('Estimated cost (USD)', 'cort-ai-studio'); ?> </span><?php echo esc_html(Usage::dollars((float) $entry['estimated_usd'])); ?></span>
+                                    <span><span class="screen-reader-text"><?php echo esc_html($entry['usage_incomplete'] ? __('Estimated subtotal (USD)', 'cort-ai-studio') : __('Estimated cost (USD)', 'cort-ai-studio')); ?> </span><?php echo esc_html(Usage::dollars((float) $entry['estimated_usd'])); ?></span>
                                     <?php if ($entry['usage_incomplete']) : ?>
                                         <small><?php esc_html_e('Partial usage', 'cort-ai-studio'); ?></small>
                                     <?php endif; ?>

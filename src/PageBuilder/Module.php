@@ -65,7 +65,7 @@ final class Module
         if (current_user_can('upload_files')) wp_enqueue_media();
         $script = 'assets/page-builder.js';
         $script_version = CORT_AI_STUDIO_VERSION . '.' . filemtime(dirname(__DIR__, 2) . '/' . $script);
-        wp_enqueue_script('cort-ai-page-builder', plugins_url($script, CORT_AI_STUDIO_FILE), [], $script_version, true);
+        wp_enqueue_script('cort-ai-page-builder', plugins_url($script, CORT_AI_STUDIO_FILE), ['cort-ai-diagnostics'], $script_version, true);
         $efforts = [];
         $create_efforts = [];
         foreach (Models::for_operation('create') as $model => $label) {
@@ -111,7 +111,7 @@ final class Module
                 'applying' => __('Verifying application', 'cort-ai-studio'), 'restoring' => __('Verifying restoration', 'cort-ai-studio'),
                 'review_pending' => __('Open the real preview and wait for Elementor to load before approving.', 'cort-ai-studio'),
                 'review_ready' => __('The Elementor preview loaded. Review the layout and changes, then approve if correct.', 'cort-ai-studio'),
-                'partial_usage' => __('Some API usage could not be measured. Check OpenAI for the billed amount.', 'cort-ai-studio'),
+                'partial_usage' => __('Unknown usage may add charges beyond the recorded subtotal.', 'cort-ai-studio'),
                 'media_title' => __('Select or upload page images', 'cort-ai-studio'), 'media_button' => __('Use these images', 'cort-ai-studio'),
                 'read_only' => __('This page cannot be edited safely in this release.', 'cort-ai-studio'),
             ],

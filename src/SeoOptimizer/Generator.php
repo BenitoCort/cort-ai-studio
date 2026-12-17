@@ -5,6 +5,7 @@ use CortAIStudio\PageBuilder\Support;
 use CortAIStudio\Text;
 use CortAIStudio\Usage;
 use WP_Error;
+use CortAIStudio\OpenAI;
 
 defined('ABSPATH') || exit;
 
@@ -47,7 +48,8 @@ final class Generator
 
     public function decode(array $response): array|WP_Error
     {
-        $body = self::output($response);
+        $body = OpenAI::structured($response);
+        if (is_wp_error($body)) return $body;
         $title = Fields::text($body['title'] ?? null, Fields::LIMITS['title']);
         $alternate = Fields::text($body['alternative_title'] ?? null, Fields::LIMITS['title']);
         $description = Fields::text($body['description'] ?? null, Fields::LIMITS['description']);
@@ -91,16 +93,4 @@ final class Generator
         return ['type' => 'object', 'properties' => $properties, 'required' => array_keys($properties), 'additionalProperties' => false];
     }
 
-    public static function output(array $response): ?array
-    {
-        $parts = [];
-        foreach (is_array($response['output'] ?? null) ? $response['output'] : [] as $item) {
-            if (($item['type'] ?? '') !== 'message' || ($item['role'] ?? '') !== 'assistant') continue;
-            foreach (is_array($item['content'] ?? null) ? $item['content'] : [] as $part) {
-                if (($part['type'] ?? '') === 'output_text' && is_string($part['text'] ?? null)) $parts[] = $part['text'];
-            }
-        }
-        $body = json_decode(implode('', $parts), true, 16);
-        return is_array($body) ? $body : null;
-    }
 }

@@ -6,6 +6,8 @@ use CortAIStudio\Settings;
 use CortAIStudio\Text;
 use CortAIStudio\Usage;
 use WP_Error;
+use CortAIStudio\OpenAI;
+use CortAIStudio\Diagnostics;
 
 defined('ABSPATH') || exit;
 
@@ -121,7 +123,12 @@ final class ImageVision
 
     public function decode(array $response, array $pending, string $detail): array
     {
-        $body = Generator::output($response);
+        $body = OpenAI::structured($response);
+        if (is_wp_error($body)) {
+            $refusal = $body->get_error_code() === 'cort_ai_refusal';
+            $result = $this->result($refusal ? 'needs_review' : 'failed', $body->get_error_message());
+            return ['results' => array_fill_keys(array_keys($pending), $result), 'retry' => [], 'visual' => '', 'error' => $body];
+        }
         $rows = is_array($body['images'] ?? null) ? $body['images'] : [];
         $results = [];
         $retry = [];
@@ -150,18 +157,11 @@ final class ImageVision
                 $results[$id] = $this->result('failed', __('OpenAI returned an unusable alternative. Retry or enter a complete alt text of up to 125 characters.', 'cort-ai-studio'));
             }
         }
-        $refused = false;
-        foreach (is_array($response['output'] ?? null) ? $response['output'] : [] as $item) {
-            foreach (is_array($item['content'] ?? null) ? $item['content'] : [] as $part) {
-                $refused = $refused || ($part['type'] ?? '') === 'refusal';
-            }
-        }
         foreach (array_diff_key($pending, $seen) as $id => $key) {
-            $results[$id] = $refused
-                ? $this->result('needs_review', __('OpenAI declined to describe this image. Enter the alt text manually.', 'cort-ai-studio'))
-                : $this->result('failed', __('OpenAI did not return a suggestion for this placement. Retry this image.', 'cort-ai-studio'));
+            $results[$id] = $this->result('failed', __('OpenAI did not return a suggestion for this placement. Retry this image.', 'cort-ai-studio'));
         }
-        return ['results' => $results, 'retry' => array_keys($retry), 'visual' => Text::plain($body['visual'] ?? '', 240)];
+        $error = in_array('failed', array_column($results, 'status'), true) ? Diagnostics::make('structured') : null;
+        return ['results' => $results, 'retry' => array_keys($retry), 'visual' => Text::plain($body['visual'] ?? '', 240), 'error' => $error];
     }
 
     public function result(string $status, string $reason, string $alt = ''): array

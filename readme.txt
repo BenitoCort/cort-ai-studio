@@ -1,7 +1,7 @@
 === Cort AI Studio ===
 Requires at least: 6.5
 Requires PHP: 8.1
-Stable tag: 1.3.7
+Stable tag: 1.3.8
 
 Generate editable WordPress blog drafts with OpenAI, optional research and images, and usage tracking.
 Create and edit native classic/Flexbox Elementor pages through reviewed draft previews, explicit approval, and operation backups. Atomic V4 authoring is not included.
@@ -12,6 +12,12 @@ Classic widget capability contracts support PRO Elements without requiring offic
 AI SEO Optimizer reviews SEO titles, meta descriptions and selected image alternatives for existing WordPress pages and posts. It supports Rank Math, Yoast SEO and local metadata, with editable suggestions, explicit approval and backups.
 
 == Changelog ==
+
+= 1.3.8 =
+* Classify and report HTTP, OpenAI, generation, WordPress and hosting failures across Blog Writer, Page Builder and SEO Optimizer.
+* Resume persisted steps, retry eligible failures with backoff, and require confirmation before an ambiguous generation is sent again.
+* Add admin-only Error History, copyable diagnostics and connection checks that use model metadata without generating content.
+* Track measured usage and show estimated subtotals when OpenAI usage is missing.
 
 = 1.3.7 =
 * Analyze WordPress images with Responses API vision. Image Alt Text Manager defaults to GPT-6 Luna and offers GPT-6.1 Terra.
