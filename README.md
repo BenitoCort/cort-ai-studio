@@ -1,4 +1,4 @@
-# Cort AI Studio 1.3.8
+# Cort AI Studio 1.3.9
 
 Plugin de WordPress para generar borradores de blog y crear o modificar páginas nativas de Elementor mediante propuestas con vista previa, aprobación y respaldo. Requiere WordPress 6.5 o posterior, PHP 8.1 o posterior y un proyecto de OpenAI API con acceso a los modelos elegidos. Elementor es opcional para Blog Writer y necesario para AI Page Builder.
 
@@ -13,8 +13,8 @@ AI SEO Optimizer analiza páginas y entradas de WordPress y propone un título S
 1. En **Plugins → Añadir nuevo → Subir plugin**, carga el ZIP de **Cort AI Studio** y activa el plugin.
 2. Abre **Cort AI Studio → Settings**. Introduce una clave de proyecto de OpenAI API y guarda los ajustes.
 3. Presiona **Test Connection**. La prueba comprueba el acceso al modelo guardado, el catálogo visible para la clave, la respuesta de WordPress REST y los datos de PHP. Usa consultas de metadatos que no consumen tokens.
-4. Completa **Website Content Profile** con los servicios, el público, las ubicaciones, la voz y la llamada a la acción del negocio. Usa información confirmada, apta para enviar a OpenAI durante la generación.
-5. Abre **AI Blog Writer**, introduce el tema y elige el modelo, la extensión y las opciones. Presiona **Generate Article**.
+4. Completa **Website Content Profile** con los servicios, el público, las ubicaciones, la voz y la llamada a la acción del negocio. Puedes guardar tonos predeterminados para AI Blog Writer junto a **Brand voice**. Usa información confirmada, apta para enviar a OpenAI durante la generación.
+5. Abre **AI Blog Writer**, introduce el tema y elige el modelo, la extensión y las opciones. Marca los tonos que quieras combinar o deja la selección vacía para usar la voz predeterminada. Presiona **Generate Article**.
 6. Abre el resultado con **Edit Post** o **Preview Post**. Revisa el texto, las citas, las imágenes y los metadatos. Publica desde el editor de WordPress cuando esté listo.
 
 Para configurar la clave desde el servidor, puedes definir esta constante en **wp-config.php** antes de la línea que carga **wp-settings.php**. La constante tiene prioridad sobre la clave guardada en Settings.
@@ -40,6 +40,8 @@ La clave guardada en Settings se almacena en una opción de WordPress sin autolo
 | AI SEO Optimizer | Título SEO, metadescripción y alternativas basadas en visión, con selección masiva, revisión y respaldo. Compatibilidad con WordPress clásico, Gutenberg, Elementor Classic y Flexbox. |
 
 El generador inicia con SEO y enlaces internos activados. La búsqueda externa y las imágenes se activan en cada artículo. El título y la descripción SEO propios quedan disponibles para edición y copia. Su publicación en el HTML público se gestiona desde un plugin SEO o la configuración del tema.
+
+En **Writing tones**, el contador y **Combined Editorial Voice** se actualizan al marcar o desmarcar tonos. **Clear selection** vuelve a la voz predeterminada y **Restore defaults** marca los tonos predeterminados cuando hay alguno. Si la selección queda vacía, el generador usa los tonos guardados en el perfil, sus preferencias editoriales de texto libre o **Professional**, en ese orden. Las instrucciones adicionales del artículo tienen prioridad. La solicitud de texto existente combina los tonos en una voz coherente. Una generación en curso recupera su selección y sus valores predeterminados guardados al iniciarla.
 
 Si se proporciona una frase clave, el resultado muestra su densidad en el cuerpo guardado, calculada como coincidencias completas divididas por palabras visibles. Rank Math calcula su puntuación con sus propias reglas y usa el idioma configurado en WordPress para la prueba de power words.
 
@@ -87,4 +89,4 @@ Se comprobó la sintaxis de PHP 8.1 y JavaScript, y se ejecutó el flujo de inte
 
 La ejecución real con una clave de OpenAI sigue pendiente de validación. Para probarla, guarda tu clave y usa **Test Connection**. Genera un artículo corto con **Luna / Medium** y verifica el borrador y sus métricas. Luego genera otro con **Terra**, búsqueda externa y una imagen destacada. Comprueba las citas, el título y el texto alternativo del archivo en la Biblioteca de medios, y la vista previa del artículo. Si tienes Yoast o Rank Math, abre su panel en el borrador para revisar los campos SEO.
 
-La prueba `tests/blog-writer-seo.php` usa respuestas simuladas y relee los borradores guardados. Usa el entorno local aislado descrito en la [guía de pruebas](docs/page-builder.md#verification), con un JPEG en `CORT_AI_TEST_JPEG`. Ejecuta `php tests/blog-writer-seo.php` con Rank Math activo y `php tests/blog-writer-seo.php yoast` con Yoast activo.
+La prueba `tests/blog-writer-seo.php` usa respuestas simuladas y relee los borradores guardados en inglés y español. Comprueba los tonos enviados, la validación REST y las etapas del proveedor. Usa el entorno local aislado descrito en la [guía de pruebas](docs/page-builder.md#verification), con un JPEG en `CORT_AI_TEST_JPEG`. Ejecuta `php tests/blog-writer-seo.php` con Rank Math activo y `php tests/blog-writer-seo.php yoast` con Yoast activo. `php tests/reliability.php` comprueba la recuperación de listas de tonos y operaciones anteriores con un solo tono. `node tests/reliability-browser.mjs` comprueba el selector con teclado y distintos anchos de pantalla, el guardado de preferencias y la recarga de la operación.

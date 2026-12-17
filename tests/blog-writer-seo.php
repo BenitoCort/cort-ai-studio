@@ -149,6 +149,9 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
             $response['output'][] = ['type' => 'web_search_call'];
         } else {
             $requests[] = ['text', $input];
+            expect(str_contains($payload['instructions'], 'one cohesive voice') &&
+                str_contains($payload['instructions'], 'additional instructions, then selected_writing_tones'), 'Editorial precedence or tone blending is missing.');
+            expect($payload['model'] === Settings::DEFAULT_MODEL && $payload['reasoning'] === ['effort' => 'medium'], 'Text model or reasoning changed.');
             $part = ['text' => wp_json_encode(article($input['brief']['language'] === 'Spanish' ? 'es' : 'en'))];
         }
         $response['output'][] = ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text'] + $part]];
@@ -156,23 +159,41 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
     return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode($response)];
 }, 10, 3);
 
-function start(string $language, array $extra = []): array
+function submit(string $language, array $extra): \WP_REST_Response
 {
-    global $wpdb, $writer, $requests;
+    global $wpdb, $requests;
     $requests = [];
     $wpdb->query("UPDATE {$wpdb->prefix}cort_ai_studio_jobs SET created_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 SECOND)");
-    return usable($writer->start($extra + [
+    $request = new \WP_REST_Request('POST', '/cort-ai-studio/v1/jobs');
+    $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+    $request->set_header('Content-Type', 'application/json');
+    $request->set_body(wp_json_encode($extra + [
         'request_id' => wp_generate_uuid4(),
         'topic' => 'Testing a swimming pool',
         'keyword' => $language === 'es' ? 'medición del cloro' : 'pool water testing',
         'language' => $language,
         'length' => 'custom',
         'custom_words' => 300,
-        'tone' => 'informative',
         'model' => Settings::DEFAULT_MODEL,
         'effort' => 'medium',
         'internal' => false,
     ]));
+    return rest_do_request($request);
+}
+
+function start(string $language, array $extra = []): array
+{
+    $response = submit($language, $extra);
+    expect($response->get_status() === 200, wp_json_encode($response->get_data()));
+    return $response->get_data();
+}
+
+function expect_tones(array $expected): void
+{
+    global $requests;
+    $text_requests = array_values(array_filter($requests, static fn(array $request): bool => $request[0] === 'text'));
+    expect(count($text_requests) === 1, 'Expected exactly one text-generation request.');
+    expect($text_requests[0][1]['brief']['selected_writing_tones'] === $expected, 'Unexpected selected writing tones in the prompt.');
 }
 
 function advance(array $job, bool $stop_at_save = false): array
@@ -207,12 +228,13 @@ function assert_no_external(array $job, \WP_Post $post): void
 
 if (($argv[1] ?? '') === 'yoast') {
     expect(defined('WPSEO_VERSION') && !Drafts::rank_math_active(), 'Enable Yoast only for this mode.');
-    $job = advance(start('en', ['keyword' => '']));
+    $job = advance(start('en', ['keyword' => '', 'tone' => 'informative']));
     $post = reopened($job);
     expect(get_post_meta($post->ID, '_yoast_wpseo_title', true) === $job['seo']['title'] && $job['seo']['title'] !== '', 'Yoast title was not read from its native field.');
     expect(get_post_meta($post->ID, '_yoast_wpseo_metadesc', true) === article('en')['meta_description'], 'Yoast meta description missing.');
     expect(!metadata_exists('post', $post->ID, 'rank_math_focus_keyword') && $job['keyword_usage'] === null, 'A blank keyword must leave focus metadata and density empty.');
     expect(array_column($requests, 0) === ['text'], 'Disabled web/image stages were called.');
+    expect_tones(['Informative']);
     assert_no_external($job, $post);
     echo 'PASS Yoast ', WPSEO_VERSION, ', blank keyword, images and search disabled. Draft ', $post->ID, ".\n";
     exit;
@@ -222,7 +244,8 @@ expect(Drafts::rank_math_active() && !defined('WPSEO_VERSION'), 'Enable Rank Mat
 foreach (['en', 'es'] as $language) {
     $es = $language === 'es';
     $keyword = $es ? 'medición del cloro' : 'pool water testing';
-    $job = advance(start($language, ['external' => true, 'featured' => !$es, 'content_images' => true, 'image_count' => 1]));
+    $tones = $es ? ['formal', 'casual'] : [' Conversational ', 'informative', 'PROFESSIONAL', 'informative'];
+    $job = advance(start($language, ['tones' => $tones, 'external' => true, 'featured' => !$es, 'content_images' => true, 'image_count' => 1]));
     $post = reopened($job);
     $id = $post->ID;
     $content = $post->post_content;
@@ -249,9 +272,46 @@ foreach (['en', 'es'] as $language) {
     }
     expect($count === ($es ? 1 : 3) && (!$es || str_contains($content, '>Recursos</h2>')), 'Inline citation limit or resource fallback failed.');
     expect($requests[1][1]['brief']['primary_keyword'] === $keyword && $requests[1][1]['brief']['seo_title_power_words'], 'The prompt missed the keyword or localized power words.');
+    expect_tones($es ? ['Formal', 'Casual'] : ['Professional', 'Informative', 'Conversational']);
     expect(array_column($requests, 0) === ($es ? ['research', 'text', 'image'] : ['research', 'text', 'image', 'image']), 'Unexpected provider stages.');
     echo "PASS Rank Math ", RANK_MATH_VERSION, " $language. Draft $id, keyword usage ", wp_json_encode($job['keyword_usage']), ".\n";
 }
+
+foreach ([['professional', 'unsupported'], [['friendly']], ['tone' => 'formal'], 8] as $invalid) {
+    expect(submit('en', ['tones' => $invalid])->get_status() === 400 && !$requests, 'An invalid tone selection passed REST validation.');
+}
+
+try {
+    $preferences = $config;
+    $preferences['default_writing_tones'] = [];
+    $preferences['profile']['brand_voice'] = '';
+    $preferences['profile']['editorial_instructions'] = '';
+    $settings->save($preferences);
+    reopened(advance(start('en', ['tones' => []])));
+    expect_tones(['Professional']);
+
+    $preferences['profile']['brand_voice'] = 'Warm and measured.';
+    $settings->save($preferences);
+    reopened(advance(start('en')));
+    expect_tones([]);
+    expect($requests[0][1]['website_profile']['brand_voice'] === 'Warm and measured.', 'Free-text brand voice did not reach the prompt.');
+
+    $preferences['default_writing_tones'] = ['technical', 'friendly', 'friendly'];
+    $settings->save($preferences);
+    $job = start('es', ['tones' => [], 'instructions' => 'Usa explicaciones breves.']);
+    $settings->save(array_replace($preferences, ['default_writing_tones' => 'analytical']));
+    expect($settings->read()['default_writing_tones'] === ['analytical'], 'A single stored default was not normalized.');
+    reopened(advance($job));
+    expect_tones(['Friendly', 'Technical']);
+    expect($requests[0][1]['brief']['instructions'] === 'Usa explicaciones breves.', 'Additional article instructions were lost.');
+
+    reopened(advance(start('en', ['tones' => ['educational']])));
+    expect_tones(['Educational']);
+    expect(array_column($requests, 0) === ['text'], 'A single explicit tone triggered another provider call.');
+} finally {
+    $settings->save($config);
+}
+echo "PASS Writing tone validation, empty selection, Brand voice, saved defaults, operation snapshot and article override.\n";
 
 $job = advance(start('en', ['featured' => true]));
 $post = reopened($job);

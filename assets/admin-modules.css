@@ -174,6 +174,90 @@
     background: var(--cort-surface-soft);
 }
 
+.cort-ai-module .cort-ai-tone-picker {
+    min-width: 0;
+    margin: 0;
+    padding: var(--cort-space-3);
+    border: 1px solid var(--cort-border);
+    border-radius: var(--cort-radius-small);
+}
+
+.cort-ai-tone-picker legend {
+    padding-inline: var(--cort-space-1);
+    font-weight: 650;
+}
+
+.cort-ai-tone-chips,
+.cort-ai-tone-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cort-space-2);
+    margin-block: var(--cort-space-3);
+}
+
+.cort-ai-tone-chip {
+    position: relative;
+    max-width: 100%;
+}
+
+.cort-ai-module .cort-ai-tone-chip input[type="checkbox"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+}
+
+.cort-ai-tone-chip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cort-space-1);
+    min-height: 44px;
+    padding: var(--cort-space-1) var(--cort-space-3);
+    border: 1px solid var(--cort-control-border);
+    border-radius: var(--cort-radius-small);
+    background: var(--cort-surface-soft);
+    color: var(--cort-ink);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.cort-ai-tone-chip input:not(:disabled) + .cort-ai-tone-chip-label:hover,
+.cort-ai-tone-chip input:checked + .cort-ai-tone-chip-label {
+    border-color: var(--cort-accent);
+    color: var(--cort-accent);
+}
+
+.cort-ai-tone-chip input:checked + .cort-ai-tone-chip-label {
+    background: var(--cort-violet-soft);
+}
+
+.cort-ai-tone-chip input:focus-visible + .cort-ai-tone-chip-label {
+    outline: 2px solid var(--cort-focus);
+    outline-offset: 2px;
+}
+
+.cort-ai-tone-chip input:disabled + .cort-ai-tone-chip-label {
+    cursor: default;
+}
+
+.cort-ai-tone-chip .dashicons {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+}
+
+.cort-ai-tone-chip input:not(:checked) + span .dashicons-yes,
+.cort-ai-tone-chip input:checked + span .dashicons-plus-alt2 {
+    display: none;
+}
+
+.cort-ai-tone-summary strong {
+    display: block;
+    color: var(--cort-ink);
+}
+
 .cort-ai-module .cort-ai-field-count {
     color: var(--cort-muted);
     font-size: var(--cort-text-small);

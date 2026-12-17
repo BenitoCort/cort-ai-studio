@@ -70,10 +70,6 @@ $module_header = [
                         <?php $this->select('cort-language', 'language', Settings::languages(), $settings['profile']['preferred_language']); ?>
                     </div>
                     <div class="cort-ai-field">
-                        <label for="cort-tone"><?php esc_html_e('Writing tone', 'cort-ai-studio'); ?></label>
-                        <?php $this->select('cort-tone', 'tone', Article::tones(), 'professional'); ?>
-                    </div>
-                    <div class="cort-ai-field">
                         <label for="cort-length"><?php esc_html_e('Article length', 'cort-ai-studio'); ?></label>
                         <?php $this->select('cort-length', 'length', Article::lengths(), 'standard'); ?>
                     </div>
@@ -86,6 +82,19 @@ $module_header = [
                         <label for="cort-category"><?php esc_html_e('WordPress category', 'cort-ai-studio'); ?></label>
                         <?php $this->select('cort-category', 'category_id', $categories, 0); ?>
                     </div>
+                    <?php
+                    $tone_picker = [
+                        'id' => 'cort-article-tones',
+                        'name' => 'tones',
+                        'label' => __('Writing tones', 'cort-ai-studio'),
+                        'selected' => [],
+                        'defaults' => Article::default_tones($settings),
+                        'inherit' => true,
+                        'empty' => __('Website Content Profile', 'cort-ai-studio'),
+                        'restore' => __('Restore defaults', 'cort-ai-studio'),
+                    ];
+                    require __DIR__ . '/writing-tones.php';
+                    ?>
                 </div>
             </section>
 

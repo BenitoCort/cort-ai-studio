@@ -129,6 +129,19 @@ $module_header = [
                         <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
+                <?php
+                $tone_picker = [
+                    'id' => 'cort-profile-tones',
+                    'name' => 'settings[default_writing_tones][]',
+                    'label' => __('Default writing tones for AI Blog Writer', 'cort-ai-studio'),
+                    'selected' => $settings['default_writing_tones'],
+                    'defaults' => $settings['default_writing_tones'],
+                    'inherit' => false,
+                    'empty' => __('No default tones', 'cort-ai-studio'),
+                    'restore' => __('Restore saved tones', 'cort-ai-studio'),
+                ];
+                require __DIR__ . '/writing-tones.php';
+                ?>
             </div>
         </section>
 

@@ -70,7 +70,7 @@ $queue = [];
 $calls = [];
 add_filter('pre_http_request', static function ($pre, array $args, string $url) use (&$queue, &$calls) {
     if (!str_starts_with($url, 'https://api.openai.com/v1/')) return new WP_Error('test_blocked', 'Test networking is blocked.');
-    $calls[] = [$args['method'], $url, $args['timeout'], $args['sslverify']];
+    $calls[] = [$args['method'], $url, $args['timeout'], $args['sslverify'], $args['body'] ?? ''];
     if (!$queue) throw new \RuntimeException('Unexpected provider request.');
     return array_shift($queue);
 }, 10, 3);
@@ -119,7 +119,7 @@ $article = ['title' => 'Durable generated draft', 'introduction' => [$line], 'se
     'images' => [['slot' => 'featured', 'after_section' => 0, 'title' => 'Editorial photo', 'alt' => 'Test photo', 'prompt' => 'A neutral editorial photo.']]];
 
 reset_cooldown();
-$input = form(['featured' => true]);
+$input = form(['featured' => true, 'tones' => ['professional', 'informative', 'conversational']]);
 $job = ok($writer->start($input));
 check(ok($writer->start($input))['id'] === $job['id'], 'Duplicate submissions created different operations.');
 ok($writer->advance($job['id']));
@@ -133,7 +133,9 @@ due($jobs, $job['id']);
 $queue[] = http(200, ['id' => 'resp_durable_draft', 'status' => 'queued']);
 ok($writer->advance($job['id']));
 $reloaded = $make_writer();
-check(ok($reloaded->current())['job']['id'] === $job['id'] && $jobs->find($job['id'])['state']['response_id'] === 'resp_durable_draft', 'Background ID did not survive reload.');
+$current = ok($reloaded->current())['job'];
+check($current['id'] === $job['id'] && $jobs->find($job['id'])['state']['response_id'] === 'resp_durable_draft', 'Background ID did not survive reload.');
+check($current['tones'] === $input['tones'], 'The saved tone blend did not survive reload.');
 $lease = $jobs->claim($job['id']);
 $count = count($calls);
 ok($reloaded->advance($job['id']));
@@ -148,7 +150,7 @@ $job = ok($reloaded->advance($job['id']));
 remove_filter('wp_insert_post_empty_content', $reject_save, 10);
 check($job['can_resume'] && !$job['draft_saved'] && !empty($jobs->find($job['id'])['state']['article']), 'Failed save lost the article workspace.');
 $job = ok($reloaded->advance($job['id'], 'resume', false, $job['recovery_id']));
-check($job['draft_saved'] && count($calls) === $count && $job['usage']['input_tokens'] === 25, 'Restoring the draft sent another generation or double counted usage.');
+check($job['draft_saved'] && count($calls) === $count && $job['usage']['input_tokens'] === 25 && $job['tones'] === $input['tones'], 'Restoring the draft lost tones, sent another generation, or double counted usage.');
 $post_id = $job['post']['id'];
 ok($reloaded->advance($job['id']));
 $queue[] = new WP_Error('http_request_failed', 'cURL error 28: read timed out');
@@ -164,9 +166,16 @@ echo "PASS durable poll across reload, duplicate requests and lease, WordPress s
 
 reset_cooldown();
 $job = ok($writer->start(form()));
+$legacy = $jobs->claim($job['id']);
+check(is_array($legacy), 'The legacy fixture should be claimable.');
+unset($legacy['state']['options']['tones'], $legacy['state']['options']['default_tones']);
+$legacy['state']['options']['tone'] = 'informative';
+check($jobs->store($legacy, true) && ok($reloaded->current())['job']['tones'] === ['informative'], 'Legacy tone was lost when reopening the job.');
 ok($writer->advance($job['id']));
 $queue[] = http(200, ['id' => 'resp_expired_draft', 'status' => 'queued']);
 ok($writer->advance($job['id']));
+$sent = json_decode($calls[array_key_last($calls)][4], true);
+check(json_decode($sent['input'], true)['brief']['selected_writing_tones'] === ['Informative'], 'The legacy saved tone did not reach OpenAI.');
 due($jobs, $job['id']);
 $queue[] = http(404, ['error' => ['code' => 'response_not_found', 'message' => $secret]]);
 $job = ok($writer->advance($job['id']));

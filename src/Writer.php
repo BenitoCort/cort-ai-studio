@@ -809,6 +809,7 @@ final class Writer
             'id' => $job['id'],
             'status' => $job['status'],
             'stage' => $stage,
+            ...($active ? Article::tone_selection($state['options'] ?? [], $state['profile'] ?? []) : []),
             'busy' => $busy,
             'pause' => $state['paused'] ?? '',
             'retry_ms' => max(150, min(10000, $delay * 1000), $busy ? 2500 : 0),

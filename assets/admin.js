@@ -65,6 +65,38 @@
         effort.value = levels[previous] ? previous : 'medium';
     });
 
+    function initTonePicker(group) {
+        const inputs = Array.from(group.querySelectorAll('input[type="checkbox"]'));
+        const names = new Map(inputs.map((input) => [input.value, input.labels[0].querySelector('[data-tone-label]').textContent]));
+        const defaults = JSON.parse(group.dataset.toneDefaults);
+        const count = group.querySelector('[data-tone-count]');
+        const voice = group.querySelector('[data-tone-voice]');
+        const fallback = group.dataset.toneFallback;
+
+        function update(inherited = defaults) {
+            const selected = inputs.filter((input) => input.checked).map((input) => names.get(input.value));
+            const countLabel = selected.length === 1 ? count.dataset.toneSingular : count.dataset.tonePlural;
+            const inheritedVoice = inherited.map((tone) => names.get(tone)).filter(Boolean).join(' + ');
+            count.textContent = countLabel.replace('%d', selected.length);
+            voice.textContent = selected.join(' + ') || (fallback && inheritedVoice ? fallback.replace('%s', inheritedVoice) : group.dataset.toneEmpty);
+        }
+
+        function set(selection, inherited) {
+            for (const input of inputs) input.checked = selection.includes(input.value);
+            update(inherited);
+        }
+
+        group.addEventListener('change', () => update());
+        group.querySelector('[data-tone-clear]').addEventListener('click', () => set([]));
+        group.querySelector('[data-tone-restore]').addEventListener('click', () => set(defaults));
+        group.querySelector('[data-tone-actions]').hidden = false;
+        update();
+        return {set, update};
+    }
+
+    const toneGroup = document.querySelector('[data-writing-tones]');
+    const tonePicker = toneGroup && initTonePicker(toneGroup);
+
     const settings = document.querySelector('[data-cort-ai-settings]');
     if (settings) {
         const button = settings.querySelector('[data-test]');
@@ -190,6 +222,7 @@
     const errorNotice = run.querySelector('[data-error]');
     const resultPanel = run.querySelector('[data-result]');
     let job = null;
+    let toneJob = null;
     let requestId = null;
     let submitting = true;
     let stopping = false;
@@ -233,7 +266,9 @@
     }
 
     function choices() {
-        const data = Object.fromEntries(new FormData(form));
+        const values = new FormData(form);
+        const data = Object.fromEntries(values);
+        data.tones = values.getAll('tones');
         for (const option of ['seo', 'internal', 'external', 'require_sources', 'featured', 'content_images']) {
             data[option] = Object.hasOwn(data, option);
         }
@@ -242,6 +277,13 @@
 
     function lockForm() {
         const active = job?.status === 'running';
+        if (active && toneJob !== job.id) {
+            tonePicker.set(job.tones ?? [], job.default_tones);
+        } else if (!active && toneJob !== null) {
+            tonePicker.update();
+        }
+        toneGroup.disabled = active;
+        toneJob = active ? job.id : null;
         generate.disabled = submitting || stopping || active || form.dataset.configured !== 'yes';
         resume.hidden = !active || !job.can_resume || Boolean(loop) || stopping;
         resume.disabled = submitting || Boolean(job?.busy);

@@ -28,6 +28,56 @@ final class Article
             'conversational' => __('Conversational', 'cort-ai-studio'),
             'persuasive' => __('Persuasive', 'cort-ai-studio'),
             'educational' => __('Educational', 'cort-ai-studio'),
+            'friendly' => __('Friendly', 'cort-ai-studio'),
+            'authoritative' => __('Authoritative', 'cort-ai-studio'),
+            'inspirational' => __('Inspirational', 'cort-ai-studio'),
+            'technical' => __('Technical', 'cort-ai-studio'),
+            'storytelling' => __('Storytelling', 'cort-ai-studio'),
+            'analytical' => __('Analytical', 'cort-ai-studio'),
+            'creative' => __('Creative', 'cort-ai-studio'),
+            'formal' => __('Formal', 'cort-ai-studio'),
+            'casual' => __('Casual', 'cort-ai-studio'),
+        ];
+    }
+
+    public static function normalize_tones(mixed $value): ?array
+    {
+        if (is_string($value)) {
+            $value = trim($value) === '' ? [] : [$value];
+        }
+        if (!is_array($value) || !array_is_list($value)) {
+            return null;
+        }
+
+        $allowed = self::tones();
+        $selected = [];
+        foreach ($value as $item) {
+            $tone = is_string($item) ? strtolower(trim($item)) : '';
+            if (!isset($allowed[$tone])) {
+                return null;
+            }
+            $selected[$tone] = true;
+        }
+        return array_keys(array_intersect_key($allowed, $selected));
+    }
+
+    public static function default_tones(array $settings): array
+    {
+        $tones = self::normalize_tones($settings['default_writing_tones'] ?? []);
+        if ($tones) {
+            return $tones;
+        }
+
+        $profile = $settings['profile'] ?? [];
+        return ($profile['brand_voice'] ?? '') !== '' || ($profile['editorial_instructions'] ?? '') !== ''
+            ? [] : ['professional'];
+    }
+
+    public static function tone_selection(array $options, array $profile): array
+    {
+        return [
+            'tones' => self::normalize_tones($options['tones'] ?? $options['tone'] ?? []) ?? [],
+            'default_tones' => self::normalize_tones($options['default_tones'] ?? null) ?? self::default_tones(['profile' => $profile]),
         ];
     }
 
@@ -50,9 +100,12 @@ final class Article
         $effort = Text::choice($input['effort'] ?? null, Settings::efforts($model), '');
         $length = Text::choice($input['length'] ?? null, self::lengths(), '');
         $language = Text::choice($input['language'] ?? null, Settings::languages(), '');
-        $tone = Text::choice($input['tone'] ?? null, self::tones(), '');
-        if ($model === '' || $effort === '' || $length === '' || $language === '' || $tone === '') {
-            return $this->error('options', __('Check the language, length, tone, model, and reasoning options.', 'cort-ai-studio'));
+        if ($model === '' || $effort === '' || $length === '' || $language === '') {
+            return $this->error('options', __('Check the language, length, model, and reasoning options.', 'cort-ai-studio'));
+        }
+        $tones = self::normalize_tones($input['tones'] ?? $input['tone'] ?? []);
+        if ($tones === null) {
+            return $this->error('options', __('Select only available writing tones.', 'cort-ai-studio'));
         }
 
         $custom = filter_var($input['custom_words'] ?? null, FILTER_VALIDATE_INT);
@@ -81,7 +134,8 @@ final class Article
             'model' => $model,
             'effort' => $effort,
             'language' => $language,
-            'tone' => $tone,
+            'tones' => $tones,
+            'default_tones' => self::default_tones($settings),
             'words' => match ($length) {
                 'short' => [600, 900],
                 'standard' => [1000, 1500],
@@ -104,6 +158,8 @@ final class Article
     {
         $o = $state['options'];
         $profile = $state['profile'];
+        $selection = self::tone_selection($o, $profile);
+        $tones = $selection['tones'] ?: $selection['default_tones'];
         $profile['preferred_language'] = Settings::language($profile['preferred_language'])['name'];
         $output_limit = match ($o['effort']) {
             'max' => 30000,
@@ -118,7 +174,9 @@ final class Article
             'max_output_tokens' => $output_limit,
             'reasoning' => ['effort' => $o['effort']],
             'instructions' => <<<'PROMPT'
-You are a professional blog writer for the business described in the editorial profile. Deliver a complete article in the requested language and approximate word range. Use a compelling title, a substantive introduction, useful H2 sections, a clear conclusion, and a natural call to action. Use subheading for an H3 within a section, and subheading_4 only under a preceding H3 in the same section. Follow the business profile, the requested tone, and relevant article instructions.
+You are a professional blog writer for the business described in the editorial profile. Deliver a complete article in the requested language and approximate word range. Use a compelling title, a substantive introduction, useful H2 sections, a clear conclusion, and a natural call to action. Use subheading for an H3 within a section, and subheading_4 only under a preceding H3 in the same section. Follow the business profile and relevant article instructions.
+
+For style, prioritize the brief's additional instructions, then selected_writing_tones, then the profile's brand voice and editorial instructions. Blend the tones into one cohesive voice across the introduction, headings, explanations, transitions, call to action, and conclusion. Balance competing traits for the topic, audience, website profile, search intent, and requested language. Avoid abrupt shifts, repetitive patterns, and forced phrasing.
 
 If primary_keyword is provided, use the complete phrase with its original wording and accents. Put it in the visible title when natural, in the introduction, in at least one relevant H2, and in several paragraphs that develop the subject. Use it in H3 or H4 only when it accurately describes that subsection. Aim for roughly one full-phrase occurrence per 100 words of body text, with fewer repetitions for a long or awkward phrase. Favor readability. When the keyword is empty, write without a keyword target.
 
@@ -136,7 +194,7 @@ PROMPT,
                     'primary_keyword' => $o['keyword'],
                     'instructions' => $o['instructions'],
                     'language' => Settings::language($o['language'])['name'],
-                    'tone' => $o['tone'],
+                    'selected_writing_tones' => array_map('ucfirst', $tones),
                     'minimum_words' => $o['words'][0],
                     'maximum_words' => $o['words'][1],
                     'seo_metadata' => $o['seo'],

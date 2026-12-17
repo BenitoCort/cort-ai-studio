@@ -185,6 +185,7 @@ final class Settings
             'model' => $model,
             'effort' => Text::choice($input['effort'] ?? null, self::efforts($model), 'medium'),
             'profile' => $profile,
+            'default_writing_tones' => Article::normalize_tones($input['default_writing_tones'] ?? []) ?? [],
             'quality' => Text::choice($input['quality'] ?? null, self::qualities(), 'medium'),
             'size' => Text::choice($input['size'] ?? null, self::sizes(), '1536x1024'),
             'style' => Text::field($input['style'] ?? '', 700, true),
